@@ -6,6 +6,7 @@ import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
+const DEFAULT_PING_TIMEOUT_MS = 1_000;
 
 export interface CacheStats {
   hits: number;
@@ -29,33 +30,10 @@ export class CacheService {
   private hits = 0;
   private misses = 0;
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return null;
-      }
-      this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
-}
-
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
-
   constructor(
     private readonly cache: Cache,
     private readonly configService: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -113,6 +91,33 @@ export class CacheService {
       await this.cache.del(key);
     } catch (error) {
       this.logger.warn(`Cache delete failed for key ${key}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Probes Redis availability with a bounded timeout so readiness checks
+   * fail fast instead of hanging when the dependency is unreachable.
+   */
+  async ping(timeoutMs: number = DEFAULT_PING_TIMEOUT_MS): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const result = await Promise.race([
+        this.redis.ping(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Redis ping timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+      return result === 'PONG';
+    } catch (error) {
+      this.logger.warn(`Redis ping failed: ${(error as Error).message}`);
+      return false;
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
 
@@ -192,7 +197,6 @@ export class CacheService {
     }
 
     return deleted;
-  }
   }
 
   /**

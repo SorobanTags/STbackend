@@ -25,6 +25,7 @@ describe('CacheService', () => {
     jest.clearAllMocks();
     mockRedis.on.mockReturnThis();
     mockRedis.quit.mockResolvedValue('OK');
+    mockRedis.ping.mockReset().mockResolvedValue('PONG');
     mockRedis.get.mockReset();
     mockRedis.set.mockReset().mockResolvedValue('OK');
     mockRedis.del.mockReset().mockResolvedValue(1);
@@ -115,6 +116,27 @@ describe('CacheService', () => {
     expect(mockRedis.del).toHaveBeenNthCalledWith(2, 'cache:courses:2');
   });
 
+  describe('CacheService readiness probe', () => {
+    it('reports healthy when Redis responds to PING', async () => {
+      mockRedis.ping.mockResolvedValue('PONG');
+
+      await expect(service.ping()).resolves.toBe(true);
+      expect(mockRedis.ping).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports unhealthy when Redis PING rejects', async () => {
+      mockRedis.ping.mockRejectedValue(new Error('redis down'));
+
+      await expect(service.ping()).resolves.toBe(false);
+    });
+
+    it('fails fast when Redis PING exceeds the probe timeout', async () => {
+      mockRedis.ping.mockImplementation(() => new Promise(() => undefined));
+
+      await expect(service.ping(10)).resolves.toBe(false);
+    });
+  });
+
   describe('CacheService.invalidateNamespace', () => {
     let redis: {
       scan: jest.Mock;
@@ -175,6 +197,5 @@ describe('CacheService', () => {
       expect(warnMessage).toContain('ns');
       expect(warnMessage).toContain('0');
     });
-  });
   });
 });

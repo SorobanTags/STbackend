@@ -1,6 +1,5 @@
-import { applyDecorators } from '@nestjs/common';
+import { applyDecorators, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { UseGuards } from '@nestjs/common';
 import { RoleThrottlerGuard } from '../guards/role-throttler.guard';
 
 /**
@@ -12,6 +11,10 @@ import { RoleThrottlerGuard } from '../guards/role-throttler.guard';
  *
  * Defaults preserve the existing auth rate-limit policy. Callers may override
  * the limit/ttl when a specific endpoint needs a different budget.
+ *
+ * Login endpoints additionally enforce per-account and per-IP lockout with
+ * exponential backoff (see `LoginLockoutService`); the throttler budget here
+ * remains the first line of defense for credential stuffing bursts.
  */
 export function AuthSensitiveThrottle(
   limit = 5,

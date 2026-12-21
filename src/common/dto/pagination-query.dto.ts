@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsDateString, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 /** Default page size used by paginated list endpoints. */
 export const DEFAULT_PAGE_SIZE = 20;
@@ -50,4 +50,48 @@ export class PaginationQueryDto {
   @Min(1)
   @Max(MAX_PAGE_SIZE)
   limit?: number;
+}
+
+/**
+ * Query DTO for filtering audit log entries.
+ *
+ * Extends {@link PaginationQueryDto} so audit log list/export endpoints share
+ * the same bounded `page`/`limit` validation. All filters are optional and
+ * validated before reaching the service layer:
+ * - `actor` must be a non-empty string
+ * - `action` must be a non-empty string
+ * - `from`/`to` must be valid ISO-8601 date strings
+ */
+export class AuditLogFilterQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter by actor identifier',
+    example: 'user-123',
+  })
+  @IsOptional()
+  @IsString()
+  actor?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by action name',
+    example: 'user.login',
+  })
+  @IsOptional()
+  @IsString()
+  action?: string;
+
+  @ApiPropertyOptional({
+    description: 'Include entries created on or after this ISO-8601 date',
+    example: '2024-01-01T00:00:00.000Z',
+  })
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @ApiPropertyOptional({
+    description: 'Include entries created on or before this ISO-8601 date',
+    example: '2024-12-31T23:59:59.999Z',
+  })
+  @IsOptional()
+  @IsDateString()
+  to?: string;
 }

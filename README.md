@@ -919,3 +919,6 @@ MIT
 
 <!-- handsoff-issue-82 -->
 - #82: Add tests for QueueService job enqueueing and failure handling
+
+<!-- handsoff-issue-281 -->
+- #281: Discussions: Add mention notifications

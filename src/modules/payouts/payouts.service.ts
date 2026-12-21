@@ -17,6 +17,18 @@ import { PayoutStatus, UserRole } from '@prisma/client';
  */
 const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Default maximum number of transfer attempts before a payout is marked as
+ * permanently failed. Overridable via PAYOUT_MAX_ATTEMPTS.
+ */
+const DEFAULT_MAX_ATTEMPTS = 3;
+
+/**
+ * Base delay (ms) for exponential backoff between transfer retries.
+ * Overridable via PAYOUT_RETRY_BASE_DELAY_MS.
+ */
+const DEFAULT_RETRY_BASE_DELAY_MS = 500;
+
 @Injectable()
 export class PayoutsService {
   private readonly logger = new Logger(PayoutsService.name);
@@ -245,5 +257,161 @@ export class PayoutsService {
     );
 
     return updated;
+  }
+
+  /**
+   * Resolve the configured maximum number of transfer attempts.
+   */
+  private getMaxAttempts(): number {
+    const configured = Number(process.env.PAYOUT_MAX_ATTEMPTS);
+    if (Number.isFinite(configured) && configured >= 1) {
+      return Math.floor(configured);
+    }
+    return DEFAULT_MAX_ATTEMPTS;
+  }
+
+  /**
+   * Resolve the configured base delay for exponential backoff.
+   */
+  private getRetryBaseDelayMs(): number {
+    const configured = Number(process.env.PAYOUT_RETRY_BASE_DELAY_MS);
+    if (Number.isFinite(configured) && configured >= 0) {
+      return configured;
+    }
+    return DEFAULT_RETRY_BASE_DELAY_MS;
+  }
+
+  /**
+   * Determine whether an error is transient and therefore safe to retry.
+   */
+  private isTransientError(error: any): boolean {
+    if (!error) return false;
+    const status = error.status ?? error.statusCode ?? error.response?.status;
+    if (typeof status === 'number') {
+      return status === 408 || status === 429 || status >= 500;
+    }
+    const code = error.code ?? error.name;
+    return (
+      code === 'ETIMEDOUT' ||
+      code === 'ECONNRESET' ||
+      code === 'ECONNREFUSED' ||
+      code === 'EAI_AGAIN' ||
+      code === 'ENOTFOUND' ||
+      code === 'TimeoutError'
+    );
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Notify admins when a payout transfer has permanently failed after all
+   * retry attempts have been exhausted.
+   */
+  private async notifyAdminsOfFinalFailure(
+    payoutId: string,
+    idempotencyKey: string,
+    attempts: number,
+    error: any,
+  ): Promise<void> {
+    const message =
+      `Payout ${payoutId} failed after ${attempts} attempt(s) ` +
+      `(idempotency key ${idempotencyKey}): ${error?.message ?? error}`;
+
+    this.logger.error(message);
+
+    try {
+      const admins = await this.prisma.user.findMany({
+        where: { role: UserRole.ADMIN },
+        select: { id: true, email: true },
+      });
+
+      for (const admin of admins) {
+        this.logger.warn(
+          `Admin notification for payout ${payoutId} -> ${admin.email ?? admin.id}: ${message}`,
+        );
+      }
+    } catch (notifyError) {
+      this.logger.error(
+        `Failed to notify admins about payout ${payoutId} failure: ${(notifyError as any)?.message ?? notifyError}`,
+      );
+    }
+  }
+
+  /**
+   * Execute a payout transfer with retry and exponential backoff for transient
+   * failures. The same idempotency key is reused across every attempt so the
+   * downstream provider can deduplicate retried transfers.
+   *
+   * On final failure (retries exhausted or non-transient error) the payout is
+   * marked FAILED and admins are notified.
+   */
+  async executePayoutTransfer(
+    payoutId: string,
+    transferFn: (idempotencyKey: string) => Promise<{ txHash?: string }>,
+  ) {
+    const payout = await this.prisma.payout.findUnique({
+      where: { id: payoutId },
+    });
+
+    if (!payout) {
+      throw new NotFoundException('Payout record not found');
+    }
+
+    const idempotencyKey = payout.idempotencyKey ?? payout.id;
+    const maxAttempts = this.getMaxAttempts();
+    const baseDelayMs = this.getRetryBaseDelayMs();
+
+    let lastError: any;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const result = await transferFn(idempotencyKey);
+
+        const updated = await this.prisma.payout.update({
+          where: { id: payoutId },
+          data: {
+            status: PayoutStatus.COMPLETED,
+            txHash: result?.txHash ?? payout.txHash,
+          },
+        });
+
+        this.logger.log(
+          `Payout ${payoutId} transfer succeeded on attempt ${attempt}/${maxAttempts}`,
+        );
+
+        return updated;
+      } catch (error) {
+        lastError = error;
+        const transient = this.isTransientError(error);
+
+        this.logger.warn(
+          `Payout ${payoutId} transfer attempt ${attempt}/${maxAttempts} failed ` +
+            `(transient=${transient}): ${(error as any)?.message ?? error}`,
+        );
+
+        if (!transient || attempt >= maxAttempts) {
+          break;
+        }
+
+        const delayMs = baseDelayMs * Math.pow(2, attempt - 1);
+        await this.sleep(delayMs);
+      }
+    }
+
+    await this.prisma.payout.update({
+      where: { id: payoutId },
+      data: { status: PayoutStatus.FAILED },
+    });
+
+    await this.notifyAdminsOfFinalFailure(
+      payoutId,
+      idempotencyKey,
+      maxAttempts,
+      lastError,
+    );
+
+    throw lastError;
   }
 }

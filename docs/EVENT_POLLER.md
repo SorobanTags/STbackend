@@ -197,72 +197,27 @@ replay in small windows.
 }
 ```
 
+### Poller lag metric
+
+The poller exposes a gauge metric for how far behind the latest ledger it is:
+
+```
+event_poller_lag_ledgers
+```
+
+It is computed as `latestLedger - lastProcessedLedger` (clamped at 0) after each
+poll, where `latestLedger` comes from `getLatestLedger()`. A value of `0` means
+the poller is caught up to the chain tip.
+
+**Recommended alert threshold:** alert when `event_poller_lag_ledgers > 100`
+for more than 2 minutes. At the 5-second poll cadence this indicates the poller
+is stalled, the RPC is failing, or a handler is repeatedly failing and blocking
+checkpoint advancement. A sustained lag above 100 ledgers also risks falling
+outside the Soroban RPC event retention window.
+
 Alert on:
 
+- `event_poller_lag_ledgers > 100` for 2m — poller is falling behind the chain tip.
 - `healthy: false` / `consecutiveWriteFailures > 0` — checkpoint cannot be persisted.
 - `lastPolledAt` older than a few minutes — the process or scheduler is stalled.
-- `lastProcessedLedger` stuck while the chain tip advances — RPC or handler failure.
-
-The aggregate `/health` check intentionally reports the checkpoint indicator as
-`up` even when checkpoint writes are failing, so a transient database issue does
-not remove the API from a load balancer. Use `/health/checkpoint` for alerting.
-
----
-
-## 7. Manual backfill / replay
-
-There is currently **no HTTP endpoint** for replay; replay is controlled by the
-checkpoint row. Use this procedure:
-
-1. **Stop the poller** (scale the poller replica to zero or stop the app) so two
-   processes do not race on the same checkpoint.
-2. Choose the first ledger to replay, `START_LEDGER`.
-3. Update the checkpoint:
-
-   ```sql
-   UPDATE event_poller_checkpoints
-   SET "lastProcessedLedger" = :start_ledger,
-       "lastPolledAt" = NULL,
-       "lastWriteError" = NULL,
-       "consecutiveWriteFailures" = 0,
-       "updatedAt" = NOW()
-   WHERE "key" = 'stellar-event-poller';
-   ```
-
-   If no row exists:
-
-   ```sql
-   INSERT INTO event_poller_checkpoints
-     ("id", "key", "lastProcessedLedger", "createdAt", "updatedAt")
-   VALUES
-     (gen_random_uuid(), 'stellar-event-poller', :start_ledger, NOW(), NOW());
-   ```
-
-4. Restart the poller. Startup logs should show
-   `Resumed event poller from persisted ledger <START_LEDGER>`.
-5. Watch `GET /api/v1/health/checkpoint`, `chain_events`, and application logs
-   until the ledger catches up.
-
-### Replay warnings
-
-- Events are stored in `chain_events` **before** handlers run, so replayed events
-  create duplicate rows. There is no unique constraint on `(txHash, eventName)`.
-- `student_enrolled` increments a counter; replaying it can inflate
-  `totalEnrollments`. Reconcile counts after a replay if needed.
-- Notifications may be sent again.
-- Rewinding a long way can make the poller page through events for a long time
-  and may hit RPC retention limits. Prefer replaying the smallest range that
-  fixes the incident.
-- Do not replay on multiple replicas simultaneously.
-
----
-
-## 8. Operational checklist
-
-- [ ] Run exactly one poller instance (or add a distributed lock before scaling).
-- [ ] Keep `SOROBANLARD_CONTRACT_ID` and `STELLAR_RPC_URL` stable; a checkpoint
-      from another network is rejected only when it is ahead of the local tip.
-- [ ] Monitor `GET /health/checkpoint` for stale `lastPolledAt` and write failures.
-- [ ] Monitor `chain_events` growth and alert on unknown event names.
-- [ ] Document the chosen RPC retention window and ensure the service never sits
-      offline longer than it during an incident.
+- `lastProcessedLedger` stuck while the chain tip advances — see the lag metric above.

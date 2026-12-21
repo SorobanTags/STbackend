@@ -241,36 +241,23 @@ and scratch database, and never point it at production.
 3. Check the backup job: `pg_dump`/S3 upload errors usually explain a missing or
    truncated archive.
 4. Test the archive manually with `pg_restore --list`.
-5. Check scratch database connectivity, credentials, disk space, and Postgres
-   version compatibility.
-6. If checksum validation failed, treat the object as corrupt. Do not rely on it
-   for recovery; create a fresh backup and investigate storage/transfer issues.
-7. If the integrity query fails, compare with the production schema/migrations.
-   A restored database with missing key tables or incomplete migrations means the
-   dump is not recoverable as-is.
+5. Check the scratch database: is it reachable, does the role have privileges,
+   and is there enough disk space for the restore?
+6. Re-run the manual verification (or `POST /api/v1/backups/database/verify`)
+   after fixing the cause.
 
-### After a production restore
+### When verification is missing
 
-Run a manual verification against the newly created backup, then promote only
-after it reports `SUCCESS`. Record the backup key and verification timestamp in
-the incident notes.
-
-### Rotating credentials
-
-The scratch credentials are separate from production. Rotate them in the secret
-manager and update `BACKUP_VERIFY_DATABASE_URL`; no code change is required.
+1. Confirm the API process is running and `BACKUP_VERIFY_ENABLED=true`.
+2. Check the scheduler logs for `handleScheduledVerification`.
+3. Trigger a manual verification to confirm the job works.
 
 ---
 
-## 6. Troubleshooting
+## 6. Failure alerts
 
-| Symptom | Likely cause | Action |
-|---|---|---|
-| `Database backup verification is disabled` | `BACKUP_VERIFY_ENABLED` not `true` | Enable the flag and restart |
-| `No database backup (*.dump) found` | Wrong bucket/prefix, backup job failed | Check `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, backup logs |
-| `BACKUP_VERIFY_DATABASE_URL must not point at the production DATABASE_URL` | Same host/port/database as production | Use a separate scratch database |
-| `Backup checksum mismatch` | Corrupt/partial upload | Treat as failed backup; create a new one |
-| `pg_restore failed: ...` | Incompatible version, missing extension, insufficient privileges | Install matching client tools, add extensions/privileges |
-| `no applied Prisma migrations found` | Dump is empty or restored into the wrong database | Verify the dump key and scratch URL |
-| `only N/7 key tables are present` | Partial restore / stale dump missing migrations | Inspect restore output and migration history |
-| Verification times out | Large database on slow scratch host | Use a faster/co-located scratch instance or raise infrastructure limits |
+A failed drill or failed integrity check is recorded as `state: "FAILED"` and
+logged at error level (`Database backup verification failed`). Wire that log
+line (or the `GET /api/v1/backups/database/verify/status` endpoint) into your
+alerting stack so a failed restore drill pages the on-call engineer. A drill
+that has not produced a `SUCCESS` result within 25 hours should also alert.

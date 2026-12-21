@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 
 export interface LearningPathPrerequisiteInput {
   pathId: string;
@@ -9,6 +9,32 @@ export interface LearningPathPrerequisiteRecord {
   id: string;
   pathId: string;
   prerequisitePathId: string;
+}
+
+export interface CourseProgressInput {
+  courseId: string;
+  userId: string;
+  completedLessons: number;
+  totalLessons: number;
+}
+
+export interface CourseProgressSummary {
+  courseId: string;
+  completedLessons: number;
+  totalLessons: number;
+  completionPercentage: number;
+  completed: boolean;
+}
+
+export interface LearningPathProgressSummary {
+  pathId: string;
+  userId: string;
+  totalCourses: number;
+  completedCourses: number;
+  totalLessons: number;
+  completedLessons: number;
+  completionPercentage: number;
+  courses: CourseProgressSummary[];
 }
 
 /**
@@ -72,6 +98,7 @@ export function assertAcyclicPrerequisites(
 @Injectable()
 export class LearningPathsService {
   private readonly prerequisites: LearningPathPrerequisiteRecord[] = [];
+  private readonly courseProgress: CourseProgressInput[] = [];
 
   async addPrerequisite(
     pathId: string,
@@ -132,5 +159,78 @@ export class LearningPathsService {
 
   async getPrerequisites(pathId: string): Promise<LearningPathPrerequisiteRecord[]> {
     return this.prerequisites.filter((record) => record.pathId === pathId);
+  }
+
+  async recordCourseProgress(progress: CourseProgressInput): Promise<void> {
+    const existingIndex = this.courseProgress.findIndex(
+      (entry) =>
+        entry.courseId === progress.courseId && entry.userId === progress.userId,
+    );
+
+    if (existingIndex >= 0) {
+      this.courseProgress[existingIndex] = { ...progress };
+    } else {
+      this.courseProgress.push({ ...progress });
+    }
+  }
+
+  async getProgressSummary(
+    pathId: string,
+    userId: string,
+    requestingUserId: string,
+  ): Promise<LearningPathProgressSummary> {
+    if (userId !== requestingUserId) {
+      throw new ForbiddenException(
+        'You can only view your own learning path progress.',
+      );
+    }
+
+    const courses: CourseProgressSummary[] = this.courseProgress
+      .filter((entry) => entry.userId === userId)
+      .map((entry) => {
+        const totalLessons = Math.max(0, entry.totalLessons);
+        const completedLessons = Math.min(
+          Math.max(0, entry.completedLessons),
+          totalLessons,
+        );
+        const completionPercentage =
+          totalLessons === 0
+            ? 0
+            : Math.round((completedLessons / totalLessons) * 100);
+
+        return {
+          courseId: entry.courseId,
+          completedLessons,
+          totalLessons,
+          completionPercentage,
+          completed: totalLessons > 0 && completedLessons >= totalLessons,
+        };
+      });
+
+    const totalCourses = courses.length;
+    const completedCourses = courses.filter((course) => course.completed).length;
+    const totalLessons = courses.reduce(
+      (sum, course) => sum + course.totalLessons,
+      0,
+    );
+    const completedLessons = courses.reduce(
+      (sum, course) => sum + course.completedLessons,
+      0,
+    );
+    const completionPercentage =
+      totalLessons === 0
+        ? 0
+        : Math.round((completedLessons / totalLessons) * 100);
+
+    return {
+      pathId,
+      userId,
+      totalCourses,
+      completedCourses,
+      totalLessons,
+      completedLessons,
+      completionPercentage,
+      courses,
+    };
   }
 }

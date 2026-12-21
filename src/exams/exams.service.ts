@@ -9,6 +9,10 @@ import { SubmitExamDto } from './dto/submit-exam.dto';
 
 const DEFAULT_GRACE_PERIOD_SECONDS = 30;
 
+export interface StartAttemptResult extends ExamAttempt {
+  remainingAttempts: number | null;
+}
+
 @Injectable()
 export class ExamsService {
   constructor(
@@ -19,6 +23,7 @@ export class ExamsService {
   ) {}
 
   async create(createExamDto: CreateExamDto): Promise<Exam> {
+    this.validateMaxAttempts(createExamDto.maxAttempts);
     const exam = this.examRepository.create(createExamDto);
     return this.examRepository.save(exam);
   }
@@ -36,6 +41,7 @@ export class ExamsService {
   }
 
   async update(id: string, updateExamDto: UpdateExamDto): Promise<Exam> {
+    this.validateMaxAttempts(updateExamDto.maxAttempts);
     const exam = await this.findOne(id);
     Object.assign(exam, updateExamDto);
     return this.examRepository.save(exam);
@@ -46,14 +52,30 @@ export class ExamsService {
     await this.examRepository.remove(exam);
   }
 
-  async startAttempt(examId: string, userId: string): Promise<ExamAttempt> {
+  async startAttempt(examId: string, userId: string): Promise<StartAttemptResult> {
     const exam = await this.findOne(examId);
+    const maxAttempts = exam.maxAttempts ?? null;
+    let remainingAttempts: number | null = null;
+
+    if (maxAttempts != null) {
+      const usedAttempts = await this.attemptRepository.count({
+        where: { exam: { id: examId }, userId },
+      });
+      if (usedAttempts >= maxAttempts) {
+        throw new BadRequestException(
+          `Maximum number of attempts (${maxAttempts}) reached for this exam`,
+        );
+      }
+      remainingAttempts = maxAttempts - usedAttempts - 1;
+    }
+
     const attempt = this.attemptRepository.create({
       exam,
       userId,
       startedAt: new Date(),
     });
-    return this.attemptRepository.save(attempt);
+    const saved = await this.attemptRepository.save(attempt);
+    return Object.assign(saved, { remainingAttempts });
   }
 
   async submitAttempt(
@@ -92,6 +114,15 @@ export class ExamsService {
     attempt.answers = submitExamDto.answers;
     attempt.submittedAt = new Date();
     return this.attemptRepository.save(attempt);
+  }
+
+  private validateMaxAttempts(maxAttempts?: number | null): void {
+    if (maxAttempts == null) {
+      return;
+    }
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+      throw new BadRequestException('maxAttempts must be a positive integer');
+    }
   }
 
   private getGracePeriodSeconds(): number {

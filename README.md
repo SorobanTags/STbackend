@@ -919,3 +919,6 @@ MIT
 
 <!-- handsoff-issue-82 -->
 - #82: Add tests for QueueService job enqueueing and failure handling
+
+<!-- handsoff-issue-275 -->
+- #275: Wishlist: Notify users when a wishlisted course drops in price

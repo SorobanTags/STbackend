@@ -29,30 +29,6 @@ export class CacheService {
   private hits = 0;
   private misses = 0;
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return null;
-      }
-      this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
-}
-
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
-
   constructor(
     private readonly cache: Cache,
     private readonly configService: ConfigService,
@@ -192,7 +168,6 @@ export class CacheService {
     }
 
     return deleted;
-  }
   }
 
   /**

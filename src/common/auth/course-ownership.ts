@@ -26,6 +26,18 @@ export function assertCourseOwnership(
   }
 }
 
+/**
+ * Throws ForbiddenException unless the user is an instructor (or admin).
+ * Used for instructor-only discussion actions such as locking and pinning threads.
+ */
+export function assertInstructorRole(
+  user: OwnershipUser | undefined,
+  message = 'Only instructors can perform this action',
+): void {
+  if (user?.role === UserRole.ADMIN || user?.role === UserRole.INSTRUCTOR) return;
+  throw new ForbiddenException(message);
+}
+
 export async function loadCourseForOwnership(
   prisma: PrismaService,
   courseId: string,

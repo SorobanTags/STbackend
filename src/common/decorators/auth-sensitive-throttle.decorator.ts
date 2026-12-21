@@ -25,3 +25,20 @@ export function AuthSensitiveThrottle(
     UseGuards(RoleThrottlerGuard),
   );
 }
+
+/**
+ * Throttling wiring for public, unauthenticated endpoints (e.g. certificate
+ * verification). Applies the same `@Throttle` + `RoleThrottlerGuard` policy as
+ * auth-sensitive routes so public endpoints share one consistent budget
+ * configuration, but with a more generous default suited to third-party
+ * verification lookups.
+ */
+export function PublicThrottle(
+  limit = 30,
+  ttl = 60_000,
+): MethodDecorator & ClassDecorator {
+  return applyDecorators(
+    Throttle({ default: { limit, ttl } }),
+    UseGuards(RoleThrottlerGuard),
+  );
+}

@@ -201,68 +201,38 @@ Alert on:
 
 - `healthy: false` / `consecutiveWriteFailures > 0` — checkpoint cannot be persisted.
 - `lastPolledAt` older than a few minutes — the process or scheduler is stalled.
-- `lastProcessedLedger` stuck while the chain tip advances — RPC or handler failure.
-
-The aggregate `/health` check intentionally reports the checkpoint indicator as
-`up` even when checkpoint writes are failing, so a transient database issue does
-not remove the API from a load balancer. Use `/health/checkpoint` for alerting.
+- `lastProcessedLedger` stuck while the chain tip advances — the poller is not
+  making progress.
 
 ---
 
-## 7. Manual backfill / replay
+## 7. Idempotent event processing
 
-There is currently **no HTTP endpoint** for replay; replay is controlled by the
-checkpoint row. Use this procedure:
+Reprocessing the same event must not change state twice. Every event is keyed
+by a deterministic **idempotency key** derived from its ledger and its index
+within that ledger:
 
-1. **Stop the poller** (scale the poller replica to zero or stop the app) so two
-   processes do not race on the same checkpoint.
-2. Choose the first ledger to replay, `START_LEDGER`.
-3. Update the checkpoint:
+```
+idempotencyKey = `${ledger}:${eventIndex}`
+```
 
-   ```sql
-   UPDATE event_poller_checkpoints
-   SET "lastProcessedLedger" = :start_ledger,
-       "lastPolledAt" = NULL,
-       "lastWriteError" = NULL,
-       "consecutiveWriteFailures" = 0,
-       "updatedAt" = NOW()
-   WHERE "key" = 'stellar-event-poller';
-   ```
+- `ledger` is the ledger sequence number the event was emitted in.
+- `eventIndex` is the event's position within that ledger (as returned by the
+  Soroban RPC `getEvents` response).
 
-   If no row exists:
+This key is unique per event and is enforced at the persistence layer (a unique
+constraint on the processed-events record). Before running a handler, the poller
+attempts to claim the key; if the key has already been processed, the event is
+skipped as a no-op and no state is mutated. This makes replays — from a crash
+before checkpoint persistence, a manual backfill, or a retried poll — safe:
+handlers such as `student_enrolled` will not double-count
+`Course.totalEnrollments`.
 
-   ```sql
-   INSERT INTO event_poller_checkpoints
-     ("id", "key", "lastProcessedLedger", "createdAt", "updatedAt")
-   VALUES
-     (gen_random_uuid(), 'stellar-event-poller', :start_ledger, NOW(), NOW());
-   ```
+### Replay behavior
 
-4. Restart the poller. Startup logs should show
-   `Resumed event poller from persisted ledger <START_LEDGER>`.
-5. Watch `GET /api/v1/health/checkpoint`, `chain_events`, and application logs
-   until the ledger catches up.
-
-### Replay warnings
-
-- Events are stored in `chain_events` **before** handlers run, so replayed events
-  create duplicate rows. There is no unique constraint on `(txHash, eventName)`.
-- `student_enrolled` increments a counter; replaying it can inflate
-  `totalEnrollments`. Reconcile counts after a replay if needed.
-- Notifications may be sent again.
-- Rewinding a long way can make the poller page through events for a long time
-  and may hit RPC retention limits. Prefer replaying the smallest range that
-  fixes the incident.
-- Do not replay on multiple replicas simultaneously.
-
----
-
-## 8. Operational checklist
-
-- [ ] Run exactly one poller instance (or add a distributed lock before scaling).
-- [ ] Keep `SOROBANLARD_CONTRACT_ID` and `STELLAR_RPC_URL` stable; a checkpoint
-      from another network is rejected only when it is ahead of the local tip.
-- [ ] Monitor `GET /health/checkpoint` for stale `lastPolledAt` and write failures.
-- [ ] Monitor `chain_events` growth and alert on unknown event names.
-- [ ] Document the chosen RPC retention window and ensure the service never sits
-      offline longer than it during an incident.
+- Replaying an already-processed event is a no-op: the handler does not run and
+  state is unchanged.
+- The replay test processes the same event twice and asserts that state changes
+  only once.
+- If a handler fails after the key is claimed, the claim is released so the
+  event can be retried on the next poll.

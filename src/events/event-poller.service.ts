@@ -11,6 +11,12 @@ export interface EventHandler {
 }
 
 /**
+ * Recommended alert threshold for the poller lag gauge (in ledgers).
+ * Alert when the poller falls more than this many ledgers behind the latest ledger.
+ */
+export const POLLER_LAG_ALERT_THRESHOLD = 10;
+
+/**
  * Derives the unique idempotency key for an event from its ledger and index.
  * Reprocessing the same event always yields the same key.
  */
@@ -22,6 +28,8 @@ export function eventKey(event: Pick<LedgerEvent, 'ledger' | 'eventIndex'>): str
 export class EventPollerService {
   private readonly logger = new Logger(EventPollerService.name);
   private readonly processedKeys = new Set<string>();
+  private lastProcessedLedger = 0;
+  private pollerLag = 0;
 
   constructor(private readonly handler: EventHandler) {}
 
@@ -47,6 +55,31 @@ export class EventPollerService {
 
     await this.handler.handle(event);
     this.processedKeys.add(key);
+    if (event.ledger > this.lastProcessedLedger) {
+      this.lastProcessedLedger = event.ledger;
+    }
+  }
+
+  /**
+   * Records the poller lag gauge: the number of ledgers the poller is behind
+   * the latest known ledger. Exposed for metrics scraping/alerting.
+   */
+  recordPollerLag(latestLedger: number): number {
+    const lag = Math.max(0, latestLedger - this.lastProcessedLedger);
+    this.pollerLag = lag;
+    if (lag > POLLER_LAG_ALERT_THRESHOLD) {
+      this.logger.warn(
+        `Event poller lag ${lag} exceeds alert threshold ${POLLER_LAG_ALERT_THRESHOLD}`,
+      );
+    }
+    return lag;
+  }
+
+  /**
+   * Returns the most recently recorded poller lag gauge value.
+   */
+  getPollerLag(): number {
+    return this.pollerLag;
   }
 
   /**

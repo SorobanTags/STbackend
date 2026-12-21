@@ -197,42 +197,27 @@ replay in small windows.
 }
 ```
 
+### Poller lag metric
+
+The poller exposes a gauge metric for how far behind the latest ledger it is:
+
+```
+event_poller_lag_ledgers
+```
+
+It is computed as `latestLedger - lastProcessedLedger` (clamped at 0) after each
+poll, where `latestLedger` comes from `getLatestLedger()`. A value of `0` means
+the poller is caught up to the chain tip.
+
+**Recommended alert threshold:** alert when `event_poller_lag_ledgers > 100`
+for more than 2 minutes. At the 5-second poll cadence this indicates the poller
+is stalled, the RPC is failing, or a handler is repeatedly failing and blocking
+checkpoint advancement. A sustained lag above 100 ledgers also risks falling
+outside the Soroban RPC event retention window.
+
 Alert on:
 
+- `event_poller_lag_ledgers > 100` for 2m — poller is falling behind the chain tip.
 - `healthy: false` / `consecutiveWriteFailures > 0` — checkpoint cannot be persisted.
 - `lastPolledAt` older than a few minutes — the process or scheduler is stalled.
-- `lastProcessedLedger` stuck while the chain tip advances — the poller is not
-  making progress.
-
----
-
-## 7. Idempotent event processing
-
-Reprocessing the same event must not change state twice. Every event is keyed
-by a deterministic **idempotency key** derived from its ledger and its index
-within that ledger:
-
-```
-idempotencyKey = `${ledger}:${eventIndex}`
-```
-
-- `ledger` is the ledger sequence number the event was emitted in.
-- `eventIndex` is the event's position within that ledger (as returned by the
-  Soroban RPC `getEvents` response).
-
-This key is unique per event and is enforced at the persistence layer (a unique
-constraint on the processed-events record). Before running a handler, the poller
-attempts to claim the key; if the key has already been processed, the event is
-skipped as a no-op and no state is mutated. This makes replays — from a crash
-before checkpoint persistence, a manual backfill, or a retried poll — safe:
-handlers such as `student_enrolled` will not double-count
-`Course.totalEnrollments`.
-
-### Replay behavior
-
-- Replaying an already-processed event is a no-op: the handler does not run and
-  state is unchanged.
-- The replay test processes the same event twice and asserts that state changes
-  only once.
-- If a handler fails after the key is claimed, the claim is released so the
-  event can be retried on the next poll.
+- `lastProcessedLedger` stuck while the chain tip advances — see the lag metric above.

@@ -30,3 +30,30 @@ describe('EventPollerService idempotency', () => {
     expect(handle).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('EventPollerService lag metric', () => {
+  it('records poller lag as latest ledger minus last processed checkpoint', async () => {
+    const handle = jest.fn();
+    const recordLag = jest.fn();
+    const service = new EventPollerService({ handle, recordLag });
+
+    await service.processEvents([
+      { ledger: 100, eventIndex: 0, payload: {} },
+      { ledger: 100, eventIndex: 1, payload: {} },
+    ]);
+    service.recordPollerLag(105);
+
+    expect(recordLag).toHaveBeenCalledWith(5);
+  });
+
+  it('records zero lag when caught up to the latest ledger', async () => {
+    const handle = jest.fn();
+    const recordLag = jest.fn();
+    const service = new EventPollerService({ handle, recordLag });
+
+    await service.processEvent({ ledger: 200, eventIndex: 0, payload: {} });
+    service.recordPollerLag(200);
+
+    expect(recordLag).toHaveBeenCalledWith(0);
+  });
+});

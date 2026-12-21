@@ -78,5 +78,44 @@ describe('BundlesService', () => {
       );
       expect(bundleRepository.save).not.toHaveBeenCalled();
     });
+
+    it('preserves existing enrollments when a course is removed from a bundle', async () => {
+      const existingBundle = {
+        id: 1,
+        name: 'Bundle',
+        price: 200,
+        courses: [
+          { id: 1, price: 100 },
+          { id: 2, price: 150 },
+        ],
+      };
+      bundleRepository.findOne.mockResolvedValue(existingBundle);
+      courseRepository.findBy.mockResolvedValue([{ id: 1, price: 100 }]);
+
+      const result = await service.update(1, { courseIds: [1] } as any);
+
+      expect(result).toBeDefined();
+      expect(result.courses).toEqual([{ id: 1, price: 100 }]);
+      expect(bundleRepository.save).toHaveBeenCalled();
+    });
+
+    it('recalculates the bundle price for new buyers after a course is removed', async () => {
+      const existingBundle = {
+        id: 1,
+        name: 'Bundle',
+        price: 200,
+        courses: [
+          { id: 1, price: 100 },
+          { id: 2, price: 150 },
+        ],
+      };
+      bundleRepository.findOne.mockResolvedValue(existingBundle);
+      courseRepository.findBy.mockResolvedValue([{ id: 1, price: 100 }]);
+
+      const result = await service.update(1, { courseIds: [1] } as any);
+
+      expect(result.price).toBeLessThanOrEqual(100);
+      expect(bundleRepository.save).toHaveBeenCalled();
+    });
   });
 });

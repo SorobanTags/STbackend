@@ -60,6 +60,44 @@ export class BundlesService {
     await this.bundleRepository.remove(bundle);
   }
 
+  async removeCourse(bundleId: string, courseId: string): Promise<Bundle> {
+    const bundle = await this.findOne(bundleId);
+
+    const remainingCourses = bundle.courses.filter(
+      (course) => course.id !== courseId,
+    );
+
+    if (remainingCourses.length === bundle.courses.length) {
+      throw new NotFoundException(
+        `Course with id ${courseId} is not part of bundle ${bundleId}`,
+      );
+    }
+
+    // Existing enrollments are intentionally left untouched; only the bundle's
+    // course list and price for new buyers are updated.
+    const price = this.recalculateBundlePrice(bundle.price, remainingCourses);
+
+    bundle.courses = remainingCourses;
+    bundle.price = price;
+    return this.bundleRepository.save(bundle);
+  }
+
+  private recalculateBundlePrice(
+    currentPrice: number,
+    remainingCourses: Course[],
+  ): number {
+    const totalCoursePrice = remainingCourses.reduce(
+      (sum, course) => sum + Number(course.price ?? 0),
+      0,
+    );
+
+    if (remainingCourses.length === 0) {
+      return 0;
+    }
+
+    return Math.min(Number(currentPrice ?? 0), totalCoursePrice);
+  }
+
   private async resolveCourses(courseIds: string[]): Promise<Course[]> {
     if (!courseIds || courseIds.length === 0) {
       return [];

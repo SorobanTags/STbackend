@@ -42,6 +42,7 @@ model Payout {
   attemptsLog       PayoutAttempt[]
 
   @@index([status, nextRetryAt])
+  @@index([userId, createdAt])
 }
 
 enum PayoutStatus {

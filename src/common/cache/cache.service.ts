@@ -6,6 +6,8 @@ import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
+const DEFAULT_DISPUTE_SLA_HOURS = 48;
+const DISPUTE_SLA_INDEX_KEY = 'disputes:sla:open';
 
 export interface CacheStats {
   hits: number;
@@ -21,6 +23,13 @@ export interface CacheStats {
 
 export interface InvalidateNamespaceOptions {
   maxKeys?: number;
+}
+
+export interface DisputeSlaMetrics {
+  openCount: number;
+  overdueCount: number;
+  oldestOpenAgeMs: number;
+  averageOpenAgeMs: number;
 }
 
 @Injectable()
@@ -130,6 +139,96 @@ export class CacheService {
   }
 
   /**
+   * Returns the configured dispute SLA window in milliseconds.
+   * Configurable via DISPUTE_SLA_HOURS (defaults to 48 hours).
+   */
+  getDisputeSlaMs(): number {
+    const configured = this.configService?.get<string | number>(
+      'DISPUTE_SLA_HOURS',
+    );
+    const parsed = Number(configured);
+    const hours = Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_DISPUTE_SLA_HOURS;
+    return hours * 60 * 60 * 1000;
+  }
+
+  /**
+   * Registers an open dispute so its age can be tracked for SLA escalation
+   * and metrics. Stores the opened-at timestamp in a Redis sorted set.
+   */
+  async trackOpenDispute(disputeId: string, openedAt: Date = new Date()): Promise<void> {
+    try {
+      await this.redis.zadd(DISPUTE_SLA_INDEX_KEY, openedAt.getTime(), disputeId);
+    } catch (err) {
+      this.logger.warn(`Failed to track open dispute ${disputeId}: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Removes a dispute from SLA tracking once it is resolved.
+   */
+  async untrackOpenDispute(disputeId: string): Promise<void> {
+    try {
+      await this.redis.zrem(DISPUTE_SLA_INDEX_KEY, disputeId);
+    } catch (err) {
+      this.logger.warn(`Failed to untrack dispute ${disputeId}: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Returns open disputes whose age exceeds the configured SLA window.
+   */
+  async getOverdueDisputes(now: Date = new Date()): Promise<string[]> {
+    const cutoff = now.getTime() - this.getDisputeSlaMs();
+    try {
+      return await this.redis.zrangebyscore(DISPUTE_SLA_INDEX_KEY, '-inf', cutoff);
+    } catch (err) {
+      this.logger.warn(`Failed to fetch overdue disputes: ${(err as Error).message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Computes open-age metrics for unresolved disputes.
+   */
+  async getDisputeSlaMetrics(now: Date = new Date()): Promise<DisputeSlaMetrics> {
+    const nowMs = now.getTime();
+    const slaMs = this.getDisputeSlaMs();
+    try {
+      const entries = await this.redis.zrange(DISPUTE_SLA_INDEX_KEY, 0, -1, 'WITHSCORES');
+      let openCount = 0;
+      let overdueCount = 0;
+      let oldestOpenAgeMs = 0;
+      let totalAgeMs = 0;
+      for (let i = 0; i < entries.length; i += 2) {
+        const openedAt = Number(entries[i + 1]);
+        if (!Number.isFinite(openedAt)) {
+          continue;
+        }
+        const ageMs = Math.max(0, nowMs - openedAt);
+        openCount += 1;
+        totalAgeMs += ageMs;
+        if (ageMs > oldestOpenAgeMs) {
+          oldestOpenAgeMs = ageMs;
+        }
+        if (ageMs > slaMs) {
+          overdueCount += 1;
+        }
+      }
+      return {
+        openCount,
+        overdueCount,
+        oldestOpenAgeMs,
+        averageOpenAgeMs: openCount === 0 ? 0 : totalAgeMs / openCount,
+      };
+    } catch (err) {
+      this.logger.warn(`Failed to compute dispute SLA metrics: ${(err as Error).message}`);
+      return { openCount: 0, overdueCount: 0, oldestOpenAgeMs: 0, averageOpenAgeMs: 0 };
+    }
+  }
+
+  /**
    * Returns cache hit/miss statistics.
    *
    * The counters are kept in-process and are therefore scoped to this
@@ -192,7 +291,6 @@ export class CacheService {
     }
 
     return deleted;
-  }
   }
 
   /**

@@ -17,3 +17,8 @@ External service health checks are configured via environment variables (base UR
 ### Testing
 
 Tests cover both healthy and unhealthy external service states, verifying per-service status and the aggregated overall health result.
+
+## Handsoff notes
+
+<!-- handsoff-issue-252 -->
+- #252: KYC: Add audit trail for reviewer decisions

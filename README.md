@@ -922,3 +922,6 @@ MIT
 
 <!-- handsoff-issue-293 -->
 - #293: Search: Add search query analytics
+
+<!-- handsoff-issue-296 -->
+- #296: Events: Add dead-letter handling for failed on-chain event processing

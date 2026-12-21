@@ -1,45 +1,30 @@
-# Soft-Delete Convention
+# Soft Delete & Account Deletion Convention
 
-This document records the soft-delete convention used across the Prisma models that
-have a corresponding restore path in the `backups` module. It exists so that future
-models follow the same pattern consistently instead of mixing soft-delete and hard
-`DELETE` semantics.
+## Soft delete
+Records that support soft delete are marked with a `deletedAt` timestamp instead of being removed immediately. Queries should exclude rows where `deletedAt` is set unless explicitly requested.
 
-## Why soft-delete
+## Account deletion grace period
+Account deletion is a two-phase flow so users can change their mind:
 
-The backups module supports restoring courses and enrollments
-(`backups/restore.service.ts`, `backups/enrollment-restore.service.ts`). A restore is
-only possible if the underlying row still exists, so any model that participates in a
-restore path must be soft-deleted rather than hard-deleted.
+1. **Request deletion** — the account is marked as pending deletion and a `deletionScheduledAt` timestamp is set to `now + ACCOUNT_DELETION_GRACE_PERIOD_HOURS`.
+2. **Cancel deletion** — while the grace window is still active, the user can call the cancel endpoint to clear the pending deletion and restore normal access.
+3. **Purge job** — a scheduled job hard-deletes accounts whose `deletionScheduledAt` has passed.
 
-## Convention
+### Configuration
 
-Any model that has a restore path in `backups`/`restore` services MUST:
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ACCOUNT_DELETION_GRACE_PERIOD_HOURS` | `72` | Hours between a deletion request and the hard-delete purge. |
 
-1. Carry a nullable `deletedAt DateTime?` field (preferred) or an `isDeleted Boolean`
-   flag when a timestamp is not meaningful.
-2. Have a supporting index on the soft-delete field so that "active rows" queries and
-   restore lookups stay efficient, e.g. `@@index([deletedAt])` or
-   `@@index([isDeleted])`.
-3. Treat `deletedAt IS NULL` (or `isDeleted = false`) as "active" in all read paths.
-4. Set `deletedAt` (or `isDeleted = true`) on delete instead of issuing a hard
-   `DELETE`, so the row remains available to the restore services.
+### Endpoints
 
-## Models touched by restore paths
+- `POST /account/deletion` — request account deletion (starts the grace window).
+- `POST /account/deletion/cancel` — cancel a pending deletion while the grace window is active.
 
-When auditing `prisma/schema.prisma`, confirm each of the following models has the
-soft-delete field and its supporting `@@index`:
+### Purge job
 
-- `Course` — restored by `backups/restore.service.ts`
-- `Enrollment` — restored by `backups/enrollment-restore.service.ts`
+The purge job runs on a schedule and hard-deletes any account whose `deletionScheduledAt` is in the past. Accounts with an active (future) `deletionScheduledAt` are left untouched.
 
-If a new model gains a restore path, add it to this list and make sure it satisfies
-the convention above before shipping the restore logic.
+## Scope
 
-## Adding a new restorable model
-
-1. Add `deletedAt DateTime?` (or `isDeleted Boolean @default(false)`) to the model.
-2. Add `@@index([deletedAt])` (or `@@index([isDeleted])`).
-3. Update delete handlers to set the soft-delete field instead of hard-deleting.
-4. Filter active rows with `deletedAt: null` (or `isDeleted: false`) in queries.
-5. Register the model in the restore service and in the list above.
+This convention applies only to the account deletion grace-period flow (request, cancel, purge). It does not change unrelated user features, auth flows, or existing soft-delete behavior.

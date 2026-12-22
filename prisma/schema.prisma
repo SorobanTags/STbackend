@@ -631,6 +631,9 @@ model CourseDripConfig {
   courseId         String   @unique
   enabled          Boolean  @default(false)
   dripIntervalDays Int      @default(1)
+  /// Progressive enrollment (#209): lessons in a module stay locked until
+  /// every lesson in the earlier modules is completed.
+  requireModuleCompletion Boolean @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -1881,4 +1884,17 @@ model CronJobRun {
   @@index([startedAt])
   @@index([status])
   @@map("cron_job_runs")
+}
+
+/// Admin pause state for a @Cron job (#203). Read on boot so a paused job
+/// stays paused across restarts and deploys.
+model ScheduledTaskState {
+  name      String    @id
+  paused    Boolean   @default(false)
+  pausedBy  String?
+  pausedAt  DateTime?
+  reason    String?
+  updatedAt DateTime  @updatedAt
+
+  @@map("scheduled_task_states")
 }

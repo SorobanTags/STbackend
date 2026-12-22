@@ -7,6 +7,19 @@ import { NotificationType } from '@prisma/client';
 export interface ConfigureCourseDripDto {
   enabled: boolean;
   dripIntervalDays?: number;
+  /** #209: gate each module on completing the previous ones. Unchanged when omitted. */
+  requireModuleCompletion?: boolean;
+}
+
+/** One module's place in a student's progression (#209). */
+export interface ModuleProgression {
+  moduleId: string;
+  title: string;
+  position: number;
+  totalLessons: number;
+  completedLessons: number;
+  isComplete: boolean;
+  isUnlocked: boolean;
 }
 
 export interface ConfigureLessonDripDto {
@@ -38,11 +51,15 @@ export class DripScheduleService {
       update: {
         enabled: dto.enabled,
         dripIntervalDays: dto.dripIntervalDays ?? 1,
+        ...(typeof dto.requireModuleCompletion === 'boolean'
+          ? { requireModuleCompletion: dto.requireModuleCompletion }
+          : {}),
       },
       create: {
         courseId,
         enabled: dto.enabled,
         dripIntervalDays: dto.dripIntervalDays ?? 1,
+        requireModuleCompletion: dto.requireModuleCompletion ?? false,
       },
     });
 
@@ -241,6 +258,10 @@ export class DripScheduleService {
 
     const now = new Date();
     if (unlock && (unlock.isOverridden || now >= unlock.unlockAt)) {
+      // An instructor override also lifts the module gate.
+      if (!unlock.isOverridden) {
+        await this.assertModuleUnlocked(enrollment.id, courseId, lesson.moduleId);
+      }
       return { allowed: true, unlockAt: unlock.unlockAt };
     }
 
@@ -250,6 +271,75 @@ export class DripScheduleService {
       error: 'Lesson Locked',
       message: `This lesson is scheduled to unlock on ${unlockDateStr}`,
       nextUnlockDate: unlock?.unlockAt ?? null,
+    });
+  }
+
+  /**
+   * Progressive enrollment (#209): each module's completion and whether it is
+   * open. Without `requireModuleCompletion` every module is open.
+   */
+  async getModuleProgression(enrollmentId: string, courseId: string): Promise<{
+    requireModuleCompletion: boolean;
+    modules: ModuleProgression[];
+  }> {
+    const [config, modules, progress] = await Promise.all([
+      this.prisma.courseDripConfig.findUnique({ where: { courseId } }),
+      this.prisma.courseModule.findMany({
+        where: { courseId },
+        orderBy: { position: 'asc' },
+        select: { id: true, title: true, position: true, lessons: { select: { id: true } } },
+      }),
+      this.prisma.lessonProgress.findMany({
+        where: { enrollmentId, completed: true },
+        select: { lessonId: true },
+      }),
+    ]);
+    const gated = config?.requireModuleCompletion ?? false;
+    const done = new Set(progress.map((p) => p.lessonId));
+
+    let previousComplete = true;
+    const result = modules.map((m) => {
+      const completedLessons = m.lessons.filter((l) => done.has(l.id)).length;
+      const isComplete = completedLessons === m.lessons.length;
+      const row: ModuleProgression = {
+        moduleId: m.id,
+        title: m.title,
+        position: m.position,
+        totalLessons: m.lessons.length,
+        completedLessons,
+        isComplete,
+        isUnlocked: !gated || previousComplete,
+      };
+      previousComplete = previousComplete && isComplete;
+      return row;
+    });
+    return { requireModuleCompletion: gated, modules: result };
+  }
+
+  /** The caller's progression through a course they are enrolled in. */
+  async getStudentProgression(studentId: string, courseId: string) {
+    const enrollment = await this.prisma.enrollment.findUnique({
+      where: { studentId_courseId: { studentId, courseId } },
+      select: { id: true },
+    });
+    if (!enrollment) throw new NotFoundException('Enrollment not found');
+    const progression = await this.getModuleProgression(enrollment.id, courseId);
+    const next = progression.modules.find((m) => m.isUnlocked && !m.isComplete) ?? null;
+    return { courseId, ...progression, currentModuleId: next?.moduleId ?? null };
+  }
+
+  /** 403 when progression gating keeps the lesson's module closed. */
+  private async assertModuleUnlocked(enrollmentId: string, courseId: string, moduleId: string) {
+    const { requireModuleCompletion, modules } = await this.getModuleProgression(enrollmentId, courseId);
+    if (!requireModuleCompletion) return;
+    const target = modules.find((m) => m.moduleId === moduleId);
+    if (!target || target.isUnlocked) return;
+    const blocking = modules.find((m) => m.position < target.position && !m.isComplete);
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Module Locked',
+      message: `Complete "${blocking?.title ?? 'the previous module'}" to unlock this module`,
+      blockingModuleId: blocking?.moduleId ?? null,
     });
   }
 
@@ -359,6 +449,8 @@ export class DripScheduleService {
 
     const unlockMap = new Map(enrollment.dripUnlocks.map((u) => [u.lessonId, u]));
     const now = new Date();
+    const progression = await this.getModuleProgression(enrollment.id, courseId);
+    const moduleOpen = new Map(progression.modules.map((m) => [m.moduleId, m.isUnlocked]));
 
     let nextUnlockDate: Date | null = null;
 
@@ -366,7 +458,10 @@ export class DripScheduleService {
       m.lessons.map((lesson) => {
         const unlock = unlockMap.get(lesson.id);
         const unlockAt = unlock?.unlockAt ?? enrollment.enrolledAt;
-        const isUnlocked = lesson.isFree || (unlock?.isOverridden ?? false) || now >= unlockAt;
+        const overridden = unlock?.isOverridden ?? false;
+        const lockedByProgression = !lesson.isFree && !overridden && moduleOpen.get(m.id) === false;
+        const isUnlocked =
+          lesson.isFree || overridden || (now >= unlockAt && !lockedByProgression);
 
         if (!isUnlocked && unlockAt > now) {
           if (!nextUnlockDate || unlockAt < nextUnlockDate) {
@@ -381,7 +476,8 @@ export class DripScheduleService {
           isFree: lesson.isFree,
           unlockAt,
           isUnlocked,
-          isOverridden: unlock?.isOverridden ?? false,
+          isOverridden: overridden,
+          lockedByProgression,
         };
       }),
     );
@@ -391,6 +487,7 @@ export class DripScheduleService {
       studentId,
       enrolledAt: enrollment.enrolledAt,
       isDripEnabled: enrollment.course.dripConfig?.enabled ?? false,
+      requireModuleCompletion: progression.requireModuleCompletion,
       nextUnlockDate,
       schedule: lessonsSchedule,
     };

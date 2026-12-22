@@ -1582,8 +1582,10 @@ model AdminAuditLog {
 // ANALYTICS EVENTS
 // ============================================================
 
+/// Range-partitioned by month on occurredAt (#246); see docs/DATABASE_PARTITIONING.md.
+/// The partition key must be part of the primary key, hence @@id([id, occurredAt]).
 model AnalyticsEvent {
-  id         String   @id @default(uuid())
+  id         String   @default(uuid())
   eventType  String
   userId     String?
   sessionId  String?
@@ -1598,6 +1600,7 @@ model AnalyticsEvent {
   @@index([userId])
   @@index([occurredAt])
   @@index([eventType, occurredAt])
+  @@id([id, occurredAt])
   @@map("analytics_events")
 }
 

@@ -3,6 +3,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StellarService } from '../../common/stellar/stellar.service';
+import { StellarIntegrationError } from '../../common/stellar/stellar-errors';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ExamsService } from '../exams/exams.service';
 import { NotificationType } from '@prisma/client';
@@ -157,8 +158,21 @@ export class CertificatesService {
       };
     }
 
-    // Cross-check with on-chain state
-    const onChainValid = await this.stellar.verifyCertificateOnChain(certificateId);
+    // Cross-check with on-chain state. If the chain can't be reached, say so
+    // rather than reporting the certificate as missing (#247).
+    let onChainValid: boolean;
+    try {
+      onChainValid = await this.stellar.verifyCertificateOnChain(certificateId);
+    } catch (error) {
+      if (!(error instanceof StellarIntegrationError)) throw error;
+      return {
+        status: 'CHAIN_UNAVAILABLE',
+        valid: false,
+        reason: 'The certificate could not be checked on-chain right now; please try again shortly',
+        retryable: error.retryable,
+        certificate: null,
+      };
+    }
     if (!onChainValid) {
       return {
         status: 'NOT_FOUND_ON_CHAIN',

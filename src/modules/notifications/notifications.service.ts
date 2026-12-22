@@ -5,6 +5,7 @@ import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationType } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
+import { retry } from '../../common/resilience/retry';
 
 @Injectable()
 export class NotificationsService {
@@ -355,22 +356,29 @@ export class NotificationsService {
 
     for (const tokenEntry of tokens) {
       try {
-        const response = await fetch(fcmUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `key=${serverKey}`,
-            'Content-Type': 'application/json',
+        // FCM asks clients to retry 429/5xx with backoff and Retry-After (#248).
+        await retry(
+          async () => {
+            const response = await fetch(fcmUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `key=${serverKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                to: tokenEntry.token,
+                notification: payload.notification,
+                data: payload.data,
+              }),
+            });
+            if (!response.ok) {
+              throw Object.assign(new Error(`FCM returned ${response.status}`), {
+                response: { status: response.status, headers: response.headers },
+              });
+            }
           },
-          body: JSON.stringify({
-            to: tokenEntry.token,
-            notification: payload.notification,
-            data: payload.data,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`FCM returned ${response.status}`);
-        }
+          { label: 'fcm.send', attempts: 3, baseDelayMs: 500, maxDelayMs: 10_000, deadlineMs: 15_000, logger: this.logger },
+        );
 
         this.logger.log(`Push delivered for ${userId} via ${tokenEntry.platform ?? 'mobile'}`);
       } catch (error) {

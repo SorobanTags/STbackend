@@ -6,13 +6,13 @@ import {
   Param,
   UseGuards,
   HttpCode,
-  HttpStatus,
-} from '@nestjs/common';
+  HttpStatus, Query} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { QuizAttemptsService } from './quiz-attempts.service';
 import { SubmitQuizAttemptDto } from './dto/submit-quiz-attempt.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('quizzes')
 @ApiBearerAuth()
@@ -41,7 +41,8 @@ export class QuizAttemptsController {
   getAttemptHistory(
     @Param('lessonId') lessonId: string,
     @CurrentUser('id') userId: string,
+    @Query() pagination: PaginationQueryDto,
   ) {
-    return this.quizAttemptsService.getAttemptHistory(userId, lessonId);
+    return this.quizAttemptsService.getAttemptHistory(userId, lessonId, pagination);
   }
 }

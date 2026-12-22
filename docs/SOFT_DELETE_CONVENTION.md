@@ -33,6 +33,20 @@ soft-delete field and its supporting `@@index`:
 - `Course` — restored by `backups/restore.service.ts`
 - `Enrollment` — restored by `backups/enrollment-restore.service.ts`
 
+## Current status (#205)
+
+| Model | Soft delete | Delete path | Restore path |
+|---|---|---|---|
+| `Course` | `deletedAt`, `deletedBy`, `@@index([deletedAt])` | `DELETE /courses/:id` (owner instructor: DRAFT/PENDING/ARCHIVED with no active enrollments; admin: any) | `POST /courses/:id/restore` (admin); `GET /courses/admin/deleted` lists them |
+| `CourseReview` | `deletedAt`, `deletedBy`, `@@index([deletedAt])` | `DELETE /courses/:courseId/reviews/me`, `DELETE /courses/:courseId/reviews/:reviewId` (admin) | Writing a new review revives the student's row (the `(courseId, studentId)` unique key stays) |
+| `Enrollment` | not yet | none: enrollments end through `status` (DROPPED, REFUNDED, …), never by deletion | — |
+
+Read paths that hide soft-deleted rows: course catalog, detail, categories, checkout
+breakdown, new enrollments, review listings, the course rating aggregate and the
+instructor report rating averages. Soft-deleted courses are removed from the search
+index and re-indexed on restore if they are still ACTIVE. Course ids are on-chain, so a
+deleted course's id cannot be reused by `POST /courses`.
+
 If a new model gains a restore path, add it to this list and make sure it satisfies
 the convention above before shipping the restore logic.
 

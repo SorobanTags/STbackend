@@ -32,3 +32,17 @@ export const VIDEO_PROCESSING_JOB_OPTIONS = {
 
 export const CERTIFICATE_PDF_QUEUE = 'certificate-pdf';
 export const CERTIFICATE_PDF_JOB = 'render-certificate-pdf';
+
+/** Issue #207: post-upload file processing (virus scan, checksum, image metadata). */
+export const FILE_PROCESSING_QUEUE = 'file-processing';
+export const FILE_PROCESSING_JOB = 'process-file';
+
+export const FILE_PROCESSING_JOB_OPTIONS = {
+  attempts: DEFAULT_JOB_ATTEMPTS,
+  backoff: DEFAULT_JOB_BACKOFF,
+  removeOnComplete: 1_000,
+  removeOnFail: false,
+};
+
+/** Queues QueueService reports on and can requeue from. */
+export const MANAGED_QUEUES = [NOTIFICATION_EMAIL_QUEUE, CERTIFICATE_PDF_QUEUE, FILE_PROCESSING_QUEUE] as const;

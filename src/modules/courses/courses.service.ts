@@ -1,15 +1,29 @@
 import {
   Injectable, NotFoundException, ForbiddenException,
-  ConflictException, Logger,
+  ConflictException, Logger, BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { FeeCalculatorService } from '../billing/fee-calculator.service';
 import { SearchService, CourseSearchDocument } from '../search/search.service';
 import { CacheService } from '../../common/cache/cache.service';
-import { CourseStatus, NotificationType } from '@prisma/client';
+import { CourseStatus, EnrollmentStatus, NotificationType, UserRole } from '@prisma/client';
 import { CreateCourseDto } from './dto/create-course.dto';
-import { UpdateCourseDto } from './dto/update-course.dto';
+import { UpdateCourseDto, UPDATABLE_COURSE_FIELDS } from './dto/update-course.dto';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
+
+/** The authenticated caller, as put on the request by JwtStrategy. */
+export interface CourseActor {
+  id: string;
+  role: UserRole | string;
+  stellarAddress?: string | null;
+}
+
+export const DEFAULT_PLATFORM_FEE_PERCENT = 20;
+
+/** Statuses an instructor may soft-delete their own course from. */
+const INSTRUCTOR_DELETABLE = [CourseStatus.DRAFT, CourseStatus.PENDING, CourseStatus.ARCHIVED] as CourseStatus[];
 import { SetPrerequisitesDto } from './dto/set-prerequisites.dto';
 
 @Injectable()
@@ -44,9 +58,23 @@ export class CoursesService {
    *
    * Does NOT index into search — only ACTIVE courses are searchable.
    */
-  async create(instructorId: string, instructorAddress: string, dto: CreateCourseDto) {
+  async create(
+    instructorId: string,
+    instructorAddress: string | null | undefined,
+    dto: CreateCourseDto,
+    role: UserRole | string = UserRole.INSTRUCTOR,
+  ) {
+    // Course.instructorAddress is a required FK to User.stellarAddress (#184).
+    if (!instructorAddress) {
+      throw new BadRequestException('Link a Stellar wallet to your account before creating a course');
+    }
+    // Includes soft-deleted courses: ids are on-chain and can't be reused.
     const existing = await this.prisma.course.findUnique({ where: { id: dto.courseId } });
     if (existing) throw new ConflictException(`Course ID ${dto.courseId} already exists`);
+
+    // The platform fee is a commercial term set by admins, not by instructors (#184).
+    const platformFeePercent =
+      role === UserRole.ADMIN ? dto.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT : DEFAULT_PLATFORM_FEE_PERCENT;
 
     const course = await this.prisma.course.create({
       data: {
@@ -60,7 +88,7 @@ export class CoursesService {
         thumbnailUrl:       dto.thumbnailUrl,
         previewVideoUrl:    dto.previewVideoUrl,
         price:              dto.price,
-        platformFeePercent: dto.platformFeePercent ?? 20,
+        platformFeePercent,
         status:             CourseStatus.DRAFT,
       },
     });
@@ -178,7 +206,7 @@ export class CoursesService {
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.max(1, Math.min(100, Number(limit) || 20));
 
-    const where: any = {};
+    const where: any = { deletedAt: null };
     if (category)          where.category = category;
     if (level)             where.level = level;
     if (status)            where.status = status;
@@ -218,8 +246,8 @@ export class CoursesService {
   }
 
   async findOne(id: string) {
-    const course = await this.prisma.course.findUnique({
-      where: { id },
+    const course = await this.prisma.course.findFirst({
+      where: { id, deletedAt: null },
       include: {
         instructor: { select: { name: true, stellarAddress: true, avatarUrl: true, bio: true } },
         modules: {
@@ -238,20 +266,30 @@ export class CoursesService {
   async getCategories() {
     const categories = await this.prisma.course.groupBy({
       by: ['category'],
-      where: { status: CourseStatus.ACTIVE },
+      where: { status: CourseStatus.ACTIVE, deletedAt: null },
       _count: { category: true },
       orderBy: { _count: { category: 'desc' } },
     });
     return categories.map((c) => ({ name: c.category, count: c._count.category }));
   }
 
-  async update(courseId: string, instructorId: string, dto: UpdateCourseDto) {
+  async update(courseId: string, actor: CourseActor, dto: UpdateCourseDto) {
     const course = await this.findOne(courseId);
+    this.assertCanManage(course, actor);
     if (course.status === CourseStatus.ARCHIVED) {
       throw new ForbiddenException('Cannot update an archived course');
     }
 
-    const updated = await this.prisma.course.update({ where: { id: courseId }, data: dto });
+    // Copy only editable fields, even if a caller bypasses DTO whitelisting (#184).
+    const data: Record<string, unknown> = {};
+    for (const field of UPDATABLE_COURSE_FIELDS) {
+      if (dto[field] !== undefined) data[field] = dto[field];
+    }
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('No updatable fields provided');
+    }
+
+    const updated = await this.prisma.course.update({ where: { id: courseId }, data });
 
     // Re-index if the course is active (search index should reflect changes)
     if (updated.status === CourseStatus.ACTIVE) {
@@ -264,13 +302,85 @@ export class CoursesService {
   }
 
   // ----------------------------------------------------------
+  // SOFT DELETE (#205)
+  // ----------------------------------------------------------
+
+  /** Admins, or the instructor who owns the course. */
+  private assertCanManage(course: { instructorAddress: string }, actor: CourseActor) {
+    if (actor.role === UserRole.ADMIN) return;
+    if (!actor.stellarAddress || actor.stellarAddress !== course.instructorAddress) {
+      throw new ForbiddenException('You can only manage your own courses');
+    }
+  }
+
+  /**
+   * Soft-deletes a course: it disappears from the catalog, detail, checkout
+   * and search, but the row (and its enrollments) stay so it can be restored.
+   * Instructors may delete their own DRAFT / PENDING / ARCHIVED courses with no
+   * active students; admins may delete any course.
+   */
+  async remove(courseId: string, actor: CourseActor) {
+    const course = await this.prisma.course.findFirst({ where: { id: courseId, deletedAt: null } });
+    if (!course) throw new NotFoundException(`Course ${courseId} not found`);
+    this.assertCanManage(course, actor);
+
+    if (actor.role !== UserRole.ADMIN) {
+      if (!INSTRUCTOR_DELETABLE.includes(course.status)) {
+        throw new ForbiddenException(`A ${course.status} course can't be deleted; archive it first`);
+      }
+      const active = await this.prisma.enrollment.count({
+        where: { courseId, status: EnrollmentStatus.ACTIVE },
+      });
+      if (active > 0) {
+        throw new ConflictException(`Course has ${active} active enrollment(s); contact an admin`);
+      }
+    }
+
+    const deleted = await this.prisma.course.update({
+      where: { id: courseId },
+      data: { deletedAt: new Date(), deletedBy: actor.id },
+    });
+    await this.searchService.removeCourse(courseId).catch((err: Error) =>
+      this.logger.error(`Failed to remove deleted course ${courseId} from search: ${err.message}`),
+    );
+    await this.invalidateCourseCaches();
+    this.logger.warn(`Course ${courseId} soft-deleted by ${actor.id}`);
+    return { id: deleted.id, deletedAt: deleted.deletedAt };
+  }
+
+  /** Admin: undo a soft delete. Active courses go back into search. */
+  async restore(courseId: string, adminId: string) {
+    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    if (!course) throw new NotFoundException(`Course ${courseId} not found`);
+    if (!course.deletedAt) throw new ConflictException(`Course ${courseId} is not deleted`);
+
+    const restored = await this.prisma.course.update({
+      where: { id: courseId },
+      data: { deletedAt: null, deletedBy: null },
+    });
+    if (restored.status === CourseStatus.ACTIVE) await this.indexCourseForSearch(courseId);
+    await this.invalidateCourseCaches();
+    this.logger.log(`Course ${courseId} restored by ${adminId}`);
+    return restored;
+  }
+
+  /** Admin: soft-deleted courses, most recently deleted first. */
+  async findDeleted(pagination: PaginationQueryDto = {}) {
+    return paginate(
+      this.prisma.course,
+      { where: { deletedAt: { not: null } }, orderBy: { deletedAt: 'desc' } },
+      pagination,
+    );
+  }
+
+  // ----------------------------------------------------------
   // CHECKOUT
   // ----------------------------------------------------------
 
   /** Computes the platform fee + regional tax breakdown for checkout. */
   async getCheckoutBreakdown(courseId: string, region?: string) {
-    const course = await this.prisma.course.findUnique({
-      where: { id: courseId },
+    const course = await this.prisma.course.findFirst({
+      where: { id: courseId, deletedAt: null },
       select: { id: true, title: true, price: true, platformFeePercent: true },
     });
     if (!course) throw new NotFoundException(`Course ${courseId} not found`);

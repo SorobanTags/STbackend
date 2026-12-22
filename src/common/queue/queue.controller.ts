@@ -27,6 +27,16 @@ export class QueueController {
     return this.queueService.getJobStatus(jobId, userId);
   }
 
+  @Get(':queueName/jobs/:id')
+  @ApiOperation({ summary: 'Get the status of one of your jobs in a named queue (e.g. file-processing)' })
+  getQueueJobStatus(
+    @Param('queueName') queueName: string,
+    @Param('id') jobId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.queueService.getJobStatus(jobId, userId, queueName);
+  }
+
   @Get('metrics')
   @Roles(UserRole.ADMIN)
   @UseGuards(RolesGuard)

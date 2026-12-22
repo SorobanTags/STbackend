@@ -35,6 +35,10 @@ export class EnrollmentsService {
     });
     if (existing) throw new ConflictException('Already enrolled in this course');
 
+    // Deleted courses can't take new students (#205).
+    const target = await this.prisma.course.findUnique({ where: { id: courseId }, select: { deletedAt: true } });
+    if (target?.deletedAt) throw new NotFoundException(`Course ${courseId} not found`);
+
     // ------------------------------------------------------------------
     // PRE-CHECK #1: Enforce course prerequisites (issue #24). The student
     // must have a COMPLETED enrollment for every configured prerequisite

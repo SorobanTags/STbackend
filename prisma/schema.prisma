@@ -420,6 +420,9 @@ model Course {
   totalReviews        Int          @default(0)
   txHash              String?      // on-chain registration tx
   approvedAt          DateTime?
+  /// Soft delete (#205): set instead of deleting, so backups can restore it.
+  deletedAt           DateTime?
+  deletedBy           String?
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 
@@ -444,6 +447,7 @@ model Course {
   backups       CourseBackup[]
   leaderboardSnapshots LeaderboardSnapshot[]
 
+  @@index([deletedAt])
   @@map("courses")
 }
 
@@ -1118,6 +1122,9 @@ model CourseReview {
   studentId String
   rating    Int      // 1-5
   comment   String?
+  /// Soft delete (#205); excluded from listings and the course rating.
+  deletedAt DateTime?
+  deletedBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1127,6 +1134,7 @@ model CourseReview {
 
   @@unique([courseId, studentId])
   @@index([courseId])
+  @@index([deletedAt])
   @@map("course_reviews")
 }
 
@@ -1881,4 +1889,39 @@ model CronJobRun {
   @@index([startedAt])
   @@index([status])
   @@map("cron_job_runs")
+}
+
+enum UploadedFileStatus {
+  PENDING      // stored in quarantine, waiting for the file-processing queue
+  PROCESSING
+  READY        // scanned clean and published to its final location
+  QUARANTINED  // malware found; file deleted
+  FAILED       // processing failed after all retries
+}
+
+/// An upload handled by the file-processing queue (#207).
+model UploadedFile {
+  id            String             @id @default(uuid())
+  ownerId       String
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  subfolder     String
+  /// Where the file sits while it waits for processing (not publicly served).
+  pendingPath   String
+  /// Public path once READY, e.g. /uploads/resources/<id>.pdf
+  originUrl     String?
+  status        UploadedFileStatus @default(PENDING)
+  sha256        String?
+  width         Int?
+  height        Int?
+  failureReason String?
+  queueJobId    String?
+  processedAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([ownerId])
+  @@index([status])
+  @@map("uploaded_files")
 }

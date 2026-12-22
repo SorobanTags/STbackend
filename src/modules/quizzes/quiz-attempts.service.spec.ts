@@ -133,14 +133,18 @@ describe('QuizAttemptsService', () => {
         { id: 'attempt-1', lessonId: 'lesson-1', studentId: 'student-1', score: 100, passed: true },
       ];
       mockPrisma.quizAttempt.findMany.mockResolvedValue(rows);
+      mockPrisma.quizAttempt.count = jest.fn().mockResolvedValue(2);
 
       const history = await service.getAttemptHistory('student-1', 'lesson-1');
 
       expect(mockPrisma.quizAttempt.findMany).toHaveBeenCalledWith({
         where: { studentId: 'student-1', lessonId: 'lesson-1' },
         orderBy: { attemptedAt: 'desc' },
+        skip: 0,
+        take: 20,
       });
-      expect(history).toEqual(rows);
+      expect(history.data).toEqual(rows);
+      expect(history.meta).toEqual(expect.objectContaining({ total: 2, page: 1, limit: 20 }));
     });
   });
 });

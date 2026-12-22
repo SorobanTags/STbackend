@@ -15,7 +15,7 @@ export class ReviewsService {
 
   async create(studentId: string, courseId: string, dto: CreateReviewDto) {
     const course = await this.prisma.course.findUnique({ where: { id: courseId } });
-    if (!course) throw new NotFoundException('Course not found');
+    if (!course || course.deletedAt) throw new NotFoundException('Course not found');
 
     const isEnrolled = await this.enrollmentsService.isEnrolled(studentId, courseId);
     if (!isEnrolled) {
@@ -25,19 +25,26 @@ export class ReviewsService {
     const existing = await this.prisma.courseReview.findUnique({
       where: { courseId_studentId: { courseId, studentId } },
     });
-    if (existing) throw new ConflictException('You have already reviewed this course');
+    if (existing && !existing.deletedAt) throw new ConflictException('You have already reviewed this course');
 
     return this.prisma.$transaction(async (tx) => {
-      const review = await tx.courseReview.create({
-        data: { courseId, studentId, rating: dto.rating, comment: dto.comment },
-      });
+      // (courseId, studentId) is unique, so a student who deleted their review
+      // writes a new one over the soft-deleted row (#205).
+      const review = existing
+        ? await tx.courseReview.update({
+            where: { id: existing.id },
+            data: { rating: dto.rating, comment: dto.comment ?? null, deletedAt: null, deletedBy: null },
+          })
+        : await tx.courseReview.create({
+            data: { courseId, studentId, rating: dto.rating, comment: dto.comment },
+          });
       await this.recomputeCourseRating(courseId, tx);
       return review;
     });
   }
 
   async findForCourse(courseId: string, page = 1, limit = 20) {
-    const where = { courseId };
+    const where = { courseId, deletedAt: null };
 
     const [data, total] = await this.prisma.$transaction([
       this.prisma.courseReview.findMany({
@@ -57,7 +64,7 @@ export class ReviewsService {
     const review = await this.prisma.courseReview.findUnique({
       where: { courseId_studentId: { courseId, studentId } },
     });
-    if (!review) throw new NotFoundException('Review not found');
+    if (!review || review.deletedAt) throw new NotFoundException('Review not found');
     if (review.studentId !== studentId) throw new ForbiddenException('You cannot edit this review');
 
     return this.prisma.$transaction(async (tx) => {
@@ -77,24 +84,28 @@ export class ReviewsService {
     const review = await this.prisma.courseReview.findUnique({
       where: { courseId_studentId: { courseId, studentId } },
     });
-    if (!review) throw new NotFoundException('Review not found');
+    if (!review || review.deletedAt) throw new NotFoundException('Review not found');
     if (review.studentId !== studentId) throw new ForbiddenException('You cannot delete this review');
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.courseReview.delete({
+      await tx.courseReview.update({
         where: { courseId_studentId: { courseId, studentId } },
+        data: { deletedAt: new Date(), deletedBy: studentId },
       });
       await this.recomputeCourseRating(courseId, tx);
       return { message: 'Review deleted' };
     });
   }
 
-  async adminDeleteReview(reviewId: string) {
+  async adminDeleteReview(reviewId: string, adminId?: string) {
     const review = await this.prisma.courseReview.findUnique({ where: { id: reviewId } });
-    if (!review) throw new NotFoundException('Review not found');
+    if (!review || review.deletedAt) throw new NotFoundException('Review not found');
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.courseReview.delete({ where: { id: reviewId } });
+      await tx.courseReview.update({
+        where: { id: reviewId },
+        data: { deletedAt: new Date(), deletedBy: adminId ?? 'admin' },
+      });
       await this.recomputeCourseRating(review.courseId, tx);
       return { message: 'Review deleted by admin' };
     });
@@ -102,7 +113,7 @@ export class ReviewsService {
 
   private async recomputeCourseRating(courseId: string, tx: Prisma.TransactionClient) {
     const agg = await tx.courseReview.aggregate({
-      where: { courseId },
+      where: { courseId, deletedAt: null },
       _avg: { rating: true },
       _count: { _all: true },
     });

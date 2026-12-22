@@ -9,6 +9,8 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { LiveSessionStatus } from '@prisma/client';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 @Injectable()
 export class LiveSessionsService {
@@ -135,7 +137,7 @@ export class LiveSessionsService {
   /**
    * List upcoming sessions for a course or instructor.
    */
-  async getUpcomingSessions(courseId?: string, instructorAddress?: string) {
+  async getUpcomingSessions(courseId?: string, instructorAddress?: string, pagination: PaginationQueryDto = {}) {
     const where: any = {
       status: { in: [LiveSessionStatus.SCHEDULED, LiveSessionStatus.RESCHEDULED] },
       scheduledAt: { gte: new Date() },
@@ -144,11 +146,11 @@ export class LiveSessionsService {
     if (courseId) where.courseId = courseId;
     if (instructorAddress) where.instructorAddress = instructorAddress;
 
-    return this.prisma.liveSession.findMany({
+    return paginate(this.prisma.liveSession, {
       where,
       include: { course: { select: { title: true, thumbnailUrl: true } } },
       orderBy: { scheduledAt: 'asc' },
-    });
+    }, pagination);
   }
 
   async getSessionById(sessionId: string) {

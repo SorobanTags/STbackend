@@ -6,6 +6,8 @@ import { UserRole } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AssignmentStatus, NotificationType } from '@prisma/client';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 @Injectable()
 export class AssignmentsService {
@@ -192,12 +194,12 @@ export class AssignmentsService {
     return updated;
   }
 
-  async findSubmissionsByStudent(studentId: string) {
-    return this.prisma.assignmentSubmission.findMany({
+  async findSubmissionsByStudent(studentId: string, pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.assignmentSubmission, {
       where: { studentId },
       include: { assignment: { include: { lesson: true } } },
       orderBy: { submittedAt: 'desc' },
-    });
+    }, pagination);
   }
 
   async findPendingForInstructor(

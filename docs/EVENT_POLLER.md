@@ -66,7 +66,10 @@ at five seconds in code.
 | Column | Meaning |
 |---|---|
 | `key` | Fixed value `stellar-event-poller` (`EVENT_POLLER_CHECKPOINT_KEY`) |
-| `lastProcessedLedger` | Next ledger the poller will request from RPC |
+| `lastProcessedLedger` | Next ledger the poller will request from RPC (used when there is no cursor) |
+| `lastCursor` | RPC paging token of the last handled event; polls resume right after it (#212) |
+| `lastGapFromLedger` / `lastGapToLedger` | Ledgers skipped because they fell out of RPC retention (#212) |
+| `lastGapDetectedAt` | When that gap was detected |
 | `lastPolledAt` | When the last poll finished |
 | `lastWriteError` | Most recent checkpoint write error (truncated to 500 chars) |
 | `consecutiveWriteFailures` | Number of consecutive checkpoint write failures |
@@ -93,20 +96,34 @@ On `onModuleInit()`:
 
 ### Advancement
 
-After each event is handled successfully:
+Since #212 the poller follows the RPC **cursor** (each event's paging token,
+`<ledger>-<index>`) instead of jumping by ledger. After each event is handled:
 
 ```
+lastCursor          = event.pagingToken
 lastProcessedLedger = max(lastProcessedLedger, event.ledger + 1)
 ```
 
-If an event handler throws, the outer `pollEvents` catch logs the error and the
-checkpoint is **not advanced past the failed event**. The same range is retried
-on the next poll. Raw events are inserted before the handler runs, so a retry
-can produce a duplicate `chain_events` row for that event.
+A poll drains up to `MAX_PAGES_PER_POLL` (10) pages of `EVENT_PAGE_LIMIT` (100)
+events, requesting each page after the previous page's cursor. A ledger with
+more than 100 matching events is therefore read in full instead of being
+skipped at `ledger + 1`.
 
-Most handlers are idempotent (`updateMany`, status writes, notifications may
-repeat). `handleStudentEnrolled` increments `Course.totalEnrollments`, so a
-replay of that event can double-count. Plan replays accordingly.
+If an event handler throws, the poll stops **at that event**: progress up to the
+event before it is persisted and the next poll resumes from that cursor, so later
+events in the same ledger are not skipped.
+
+### Idempotency
+
+Every raw event is stored with its RPC event id (`chain_events.eventId`, unique).
+Before applying an event the poller looks it up:
+
+- already `processed` → skipped (a replay after a crash does nothing);
+- stored but not processed (the handler failed last time) → applied again;
+- new → stored, applied, then marked `processed`.
+
+So `student_enrolled` no longer double-counts `totalEnrollments` when the poller
+restarts between handling an event and persisting the checkpoint.
 
 ---
 
@@ -144,10 +161,14 @@ an **empty array**. This means:
 There is no exponential backoff because the poller is already on a fixed 5s
 cadence. Sustained RPC outages do not lose progress, but they do delay it.
 
-> **Retention warning:** Soroban RPC only retains events for a limited ledger
-> window. If the service is offline longer than that window, the missed events
-> cannot be recovered with `getEvents`; restore from an archive or reconcile the
-> affected records manually.
+> **Retention gaps (#212):** Soroban RPC only retains events for a limited ledger
+> window. If the checkpoint is older than that window, RPC answers
+> `startLedger must be within the ledger range: <oldest> - <latest>`. Instead of
+> failing on every tick, the poller jumps to `<oldest>`, clears the cursor, logs
+> an **error** naming the skipped range, and records it in `lastGapFromLedger` /
+> `lastGapToLedger` / `lastGapDetectedAt` (also returned by
+> `GET /api/v1/health/checkpoint`). Events in that range cannot be recovered with
+> `getEvents`; restore from an archive or reconcile the affected records manually.
 
 ### Database is down
 
@@ -167,11 +188,9 @@ and inspect `chain_events` for the offending payload.
 
 ### More than 100 events in a range
 
-`getEvents` returns at most 100 events per call. The poller advances to the
-ledger of the last returned event + 1 and continues on the next tick. If a
-single ledger contains more than 100 matching events, events after the 100th may
-not be observed. For very high-volume backfills, use a narrower resume ledger or
-replay in small windows.
+`getEvents` returns at most 100 events per call. The poller pages with the RPC
+cursor (up to 10 pages per tick) and carries on from the saved cursor on the
+next tick, so no events are skipped, even inside one busy ledger.
 
 ---
 
@@ -222,6 +241,7 @@ checkpoint row. Use this procedure:
    ```sql
    UPDATE event_poller_checkpoints
    SET "lastProcessedLedger" = :start_ledger,
+       "lastCursor" = NULL,
        "lastPolledAt" = NULL,
        "lastWriteError" = NULL,
        "consecutiveWriteFailures" = 0,
@@ -245,10 +265,11 @@ checkpoint row. Use this procedure:
 
 ### Replay warnings
 
-- Events are stored in `chain_events` **before** handlers run, so replayed events
-  create duplicate rows. There is no unique constraint on `(txHash, eventName)`.
-- `student_enrolled` increments a counter; replaying it can inflate
-  `totalEnrollments`. Reconcile counts after a replay if needed.
+- Events already marked `processed` in `chain_events` are skipped on replay. To
+  force a re-apply, set `processed = false` for those rows first.
+- Clear `lastCursor` when rewinding `lastProcessedLedger`; otherwise the poller
+  resumes from the cursor and ignores the rewound ledger.
+- Rows stored before #212 have no `eventId` and are not deduplicated.
 - Notifications may be sent again.
 - Rewinding a long way can make the poller page through events for a long time
   and may hit RPC retention limits. Prefer replaying the smallest range that

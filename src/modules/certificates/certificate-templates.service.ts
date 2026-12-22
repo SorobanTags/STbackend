@@ -10,7 +10,9 @@ import PDFDocument = require('pdfkit');
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   CreateCertificateTemplateDto,
+  DuplicateCertificateTemplateDto,
   PreviewCertificateTemplateDto,
+  PreviewDraftCertificateTemplateDto,
   QueryCertificateTemplatesDto,
   UpdateCertificateTemplateDto,
 } from './dto/certificate-template.dto';
@@ -20,7 +22,10 @@ import {
   CertificateRenderData,
   CertificateSignature,
   CertificateTemplateConfig,
+  CERTIFICATE_PLACEHOLDERS,
   HEX_COLOR_PATTERN,
+  INTERPOLATED_FIELDS,
+  PLACEHOLDER_PATTERN,
   REQUIRED_BRANDING_FIELDS,
   REQUIRED_LAYOUT_FIELDS,
   REQUIRED_SIGNATURE_FIELDS,
@@ -35,6 +40,7 @@ export class CertificateTemplatesService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(adminId: string, dto: CreateCertificateTemplateDto) {
+    this.assertKnownPlaceholders({ branding: dto.branding ?? {}, layout: dto.layout ?? {} });
     const template = await this.prisma.certificateTemplate.create({
       data: {
         name: dto.name.trim(),
@@ -137,6 +143,7 @@ export class CertificateTemplatesService {
       layout: nextLayout,
       signatures: nextSignatures,
     };
+    this.assertKnownPlaceholders(merged);
 
     if (existing.isActive) {
       const validation = this.validateRequiredFields(merged);
@@ -181,6 +188,8 @@ export class CertificateTemplatesService {
     const existing = await this.findOrThrow(id);
     const config = this.toConfig(existing);
     const validation = this.validateRequiredFields(config);
+    // Templates saved before placeholder checks existed are caught here.
+    this.assertKnownPlaceholders(config);
 
     if (!validation.valid) {
       throw new BadRequestException({
@@ -238,6 +247,101 @@ export class CertificateTemplatesService {
     });
   }
 
+  /**
+   * Copies a template (any state) into a new inactive draft, so admins can
+   * iterate on an active design without touching what is being issued.
+   */
+  async duplicate(id: string, adminId: string, dto: DuplicateCertificateTemplateDto = {}) {
+    const source = this.toConfig(await this.findOrThrow(id));
+    const copy = await this.prisma.certificateTemplate.create({
+      data: {
+        name: (dto.name?.trim() || `${source.name} (copy)`).slice(0, 120),
+        category: dto.category?.trim() || source.category,
+        branding: source.branding as unknown as Prisma.InputJsonValue,
+        layout: source.layout as unknown as Prisma.InputJsonValue,
+        signatures: source.signatures as unknown as Prisma.InputJsonValue,
+        createdById: adminId,
+        isActive: false,
+      },
+    });
+    this.logger.log(`Certificate template ${id} duplicated as ${copy.id} by admin ${adminId}`);
+    return this.toConfig(copy);
+  }
+
+  /**
+   * Renders a configuration that has not been saved, so admins can see a
+   * design before creating it. Nothing is written.
+   */
+  async previewDraft(dto: PreviewDraftCertificateTemplateDto): Promise<Buffer> {
+    const draft: CertificateTemplateConfig = {
+      id: 'draft',
+      name: dto.name ?? 'Draft',
+      category: dto.category ?? 'Preview',
+      branding: dto.branding ?? {},
+      layout: dto.layout ?? {},
+      signatures: dto.signatures ?? [],
+      isActive: false,
+      createdById: 'draft',
+      activatedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.assertKnownPlaceholders(draft);
+    return this.renderPdf(draft, {
+      studentName: dto.studentName ?? 'Jane Okonkwo',
+      courseTitle: dto.courseTitle ?? 'Professional Skills Course',
+      certificateId: dto.certificateId ?? 'CERT-PREVIEW',
+      issuedAt: new Date(),
+      category: draft.category,
+    });
+  }
+
+  /** Placeholders templates may use, with what each is replaced by. */
+  listPlaceholders() {
+    return {
+      placeholders: Object.entries(CERTIFICATE_PLACEHOLDERS).map(([name, description]) => ({
+        name,
+        token: `{{${name}}}`,
+        description,
+      })),
+      fields: [...INTERPOLATED_FIELDS],
+    };
+  }
+
+  /**
+   * Unknown `{{placeholders}}` in the interpolated text fields, as
+   * `layout.bodyText: {{studentNam}}`. Empty when every placeholder is known.
+   */
+  findUnknownPlaceholders(
+    template: Pick<CertificateTemplateConfig, 'branding' | 'layout'>,
+  ): string[] {
+    const unknown: string[] = [];
+    const sections: Record<string, Record<string, unknown>> = {
+      layout: (template.layout ?? {}) as Record<string, unknown>,
+      branding: (template.branding ?? {}) as Record<string, unknown>,
+    };
+    for (const path of INTERPOLATED_FIELDS) {
+      const [section, field] = path.split('.');
+      const text = sections[section]?.[field];
+      if (typeof text !== 'string') continue;
+      for (const match of text.matchAll(PLACEHOLDER_PATTERN)) {
+        if (!(match[1] in CERTIFICATE_PLACEHOLDERS)) unknown.push(`${path}: ${match[0]}`);
+      }
+    }
+    return unknown;
+  }
+
+  private assertKnownPlaceholders(template: Pick<CertificateTemplateConfig, 'branding' | 'layout'>) {
+    const unknown = this.findUnknownPlaceholders(template);
+    if (unknown.length) {
+      throw new BadRequestException({
+        message: 'Template text uses unknown placeholders',
+        unknownPlaceholders: unknown,
+        allowed: Object.keys(CERTIFICATE_PLACEHOLDERS),
+      });
+    }
+  }
+
   validateRequiredFields(template: Pick<CertificateTemplateConfig, 'branding' | 'layout' | 'signatures'>): TemplateValidationResult {
     const missing: string[] = [];
     const branding = template.branding ?? {};
@@ -287,16 +391,18 @@ export class CertificateTemplatesService {
       ? branding.secondaryColor
       : '#C9A227';
     const organization = branding.organizationName || 'SorobanLard';
-    const title = layout.titleText || 'Certificate of Completion';
-    const subtitle = layout.subtitleText || template.category;
-    const body = this.interpolate(layout.bodyText || 'This certifies that {{studentName}} has successfully completed {{courseTitle}}.', {
+    const values = {
       studentName: data.studentName,
       courseTitle: data.courseTitle,
       certificateId: data.certificateId,
       issueDate: data.issuedAt.toDateString(),
       category: data.category ?? template.category,
       organizationName: organization,
-    });
+    };
+    const title = this.interpolate(layout.titleText || 'Certificate of Completion', values);
+    const subtitle = this.interpolate(layout.subtitleText || template.category, values);
+    const body = this.interpolate(layout.bodyText || 'This certifies that {{studentName}} has successfully completed {{courseTitle}}.', values);
+    const footerText = branding.footerText ? this.interpolate(branding.footerText, values) : '';
 
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({ size, margin, info: { Title: title, Author: organization } });
@@ -359,8 +465,8 @@ export class CertificateTemplatesService {
         });
       }
 
-      if (branding.footerText) {
-        doc.fillColor('#888').fontSize(8).text(branding.footerText, margin, pageHeight - margin + 8, {
+      if (footerText) {
+        doc.fillColor('#888').fontSize(8).text(footerText, margin, pageHeight - margin + 8, {
           width: usableWidth,
           align: 'center',
         });

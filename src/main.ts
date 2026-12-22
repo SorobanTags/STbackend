@@ -1,8 +1,8 @@
-import { NestFactory } from '@nestjs/core';
+import { NestFactory, Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { setupSwagger } from './config/swagger';
 import { Logger } from 'nestjs-pino';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
@@ -18,7 +18,7 @@ async function bootstrap() {
   app.useLogger(logger);
   app.setGlobalPrefix(config.get<string>('API_PREFIX', 'api/v1'));
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
+  app.useGlobalInterceptors(new TransformInterceptor(app.get(Reflector)));
   app.use(helmet());
   app.enableCors({
     origin: config.get<string>(
@@ -29,12 +29,7 @@ async function bootstrap() {
   });
 
   if (config.get<string>('NODE_ENV', 'development') !== 'production') {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('SorobanLard API')
-      .setVersion('1.0')
-      .build();
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('docs', app, document);
+    setupSwagger(app);
   }
 
   const port = Number(config.get<string>('PORT', '3000'));

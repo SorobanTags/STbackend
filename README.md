@@ -173,6 +173,11 @@ See [docs/API_VERSIONING.md](docs/API_VERSIONING.md) for the versioning and depr
 
 ### Events, Notifications — standard across all SorobanLard repos
 
+### Operations and API reference
+
+- Swagger UI: `/docs`; OpenAPI JSON: `/docs-json` (non-production only)
+- [Metrics, ELK log aggregation and database backups](docs/OBSERVABILITY.md)
+
 ### Health
 
 Readiness probe for container orchestrators (no auth; exempt from IP rate limiting via `rate-limit.middleware.ts`).

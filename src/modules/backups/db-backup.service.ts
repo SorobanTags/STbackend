@@ -13,6 +13,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { apmRegistry } from '../../common/apm/apm.registry';
 import { DB_BACKUP_S3_CLIENT } from './backups.constants';
 
 export type BackupRunState = 'SUCCESS' | 'FAILED' | 'SKIPPED';
@@ -124,6 +125,7 @@ export class DbBackupService {
         objectKey,
       });
       this.lastRunStatus = status;
+      apmRegistry.recordBackup(true);
       this.logger.log(`Database backup succeeded ${JSON.stringify(status)}`);
       return status;
     } catch (error) {
@@ -135,6 +137,7 @@ export class DbBackupService {
         message,
       });
       this.lastRunStatus = status;
+      apmRegistry.recordBackup(false);
       this.logger.error(`Database backup failed ${JSON.stringify(status)}`);
       return status;
     } finally {

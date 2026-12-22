@@ -66,6 +66,15 @@ export class EnvironmentVariables {
   @IsEnum(LogLevel)
   LOG_LEVEL?: LogLevel;
 
+  @IsOptional()
+  @IsString()
+  @MinLength(16, { message: 'METRICS_TOKEN must be at least 16 characters' })
+  METRICS_TOKEN?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'APM_SLOW_REQUEST_MS must be numeric' })
+  APM_SLOW_REQUEST_MS?: string;
+
   // ----------------------------------------------------------
   // Sentry
   // ----------------------------------------------------------

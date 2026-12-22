@@ -1,8 +1,7 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { Cache } from 'cache-manager';
-import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
@@ -24,39 +23,36 @@ export interface InvalidateNamespaceOptions {
 }
 
 @Injectable()
-export class CacheService {
+export class CacheService implements OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
   private hits = 0;
   private misses = 0;
-
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return null;
-      }
-      this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
-}
-
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
+  private readonly redis: Redis;
 
   constructor(
     private readonly cache: Cache,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    const redisUrl = this.configService.get<string>('REDIS_URL');
+    this.redis = redisUrl
+      ? new Redis(redisUrl, { lazyConnect: true })
+      : new Redis({
+          host: this.configService.get<string>('REDIS_HOST', 'localhost'),
+          port: this.configService.get<number>('REDIS_PORT', 6379),
+          password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
+          lazyConnect: true,
+        });
+  }
+
+  async ping(): Promise<number> {
+    const startedAt = Date.now();
+    await this.redis.ping();
+    return Date.now() - startedAt;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.redis.quit();
+  }
 
   async get<T>(key: string): Promise<T | undefined> {
     try {

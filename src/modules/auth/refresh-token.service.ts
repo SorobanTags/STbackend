@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { getTenantId } from '../../common/tenant/tenant-context-accessor';
 
 const DURATION_UNITS: Record<string, number> = {
   s: 1000,
@@ -26,6 +27,7 @@ export interface TokenUser {
   stellarAddress: string | null;
   googleId?: string | null;
   role: string;
+  tenantId?: string | null;
 }
 
 export interface TokenPair {
@@ -67,12 +69,14 @@ export class RefreshTokenService {
     const family = familyId ?? randomUUID();
     const tokenId = randomUUID();
     const accessJti = randomUUID();
+    const tenantId = user.tenantId ?? getTenantId();
     const accessToken = this.jwt.sign({
       sub: user.id,
       stellarAddress: user.stellarAddress,
       googleId: user.googleId,
       role: user.role,
       jti: accessJti,
+      ...(tenantId ? { tenantId } : {}),
     });
     const refreshToken = this.jwt.sign(
       {

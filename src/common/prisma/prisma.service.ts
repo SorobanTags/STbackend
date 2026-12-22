@@ -1,6 +1,7 @@
 // prisma.service.ts
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { createTenantMiddleware } from '../tenant/tenant-scoping';
 
 /**
  * Prisma's PostgreSQL connection pool is configured through the datasource URL.
@@ -39,6 +40,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   constructor() {
     const url = configuredDatabaseUrl();
     super(url ? { datasources: { db: { url } } } : {});
+    this.$use(createTenantMiddleware());
   }
 
   async onModuleInit() {

@@ -11,6 +11,7 @@ import { CacheModule }   from './common/cache/cache.module';
 import { QueueModule }   from './common/queue/queue.module';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 import { WebhookSignatureMiddleware } from './common/middleware/webhook-signature.middleware';
+import { TenantMiddleware } from './common/middleware/tenant.middleware';
 import { RoleThrottlerGuard } from './common/guards/role-throttler.guard';
 import { validateEnv }   from './config/env.validation';
 
@@ -32,6 +33,7 @@ import { PayoutsModule }      from './modules/payouts/payouts.module';
 import { ReportsModule }      from './modules/reports/reports.module';
 import { ReviewsModule }      from './modules/reviews/reviews.module';
 import { AdminModule }        from './modules/admin/admin.module';
+import { TenantsModule }      from './modules/tenants/tenants.module';
 import { ModerationModule }   from './modules/moderation/moderation.module';
 import { GamificationModule } from './modules/gamification/gamification.module';
 import { SearchModule } from './modules/search/search.module';
@@ -69,6 +71,7 @@ import { KycModule } from './modules/kyc/kyc.module';
     StellarModule,
     CacheModule,
     QueueModule,
+    TenantsModule,
 
     AuthModule,
     UsersModule,
@@ -111,6 +114,10 @@ import { KycModule } from './modules/kyc/kyc.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
+    // Resolve the tenant before rate limiting so every downstream handler and
+    // Prisma query runs inside the tenant AsyncLocalStorage context.
+    consumer.apply(TenantMiddleware).forRoutes('*');
+
     // Issue #71 — global per-IP rate limiting (runs before all guards)
     consumer.apply(RateLimitMiddleware).forRoutes('*');
 

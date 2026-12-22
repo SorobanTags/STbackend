@@ -68,7 +68,7 @@ export class AuditLogService {
     };
   }
 
-  async exportAuditLogCsv(query: QueryAuditLogDto): Promise<string> {
+  async exportAuditLogCsv(query: QueryAuditLogDto): Promise<{ csv: string; rowCount: number }> {
     const where = this.buildWhere(query);
     const batchSize = 500;
     let skip = 0;
@@ -76,6 +76,7 @@ export class AuditLogService {
 
     const lines: string[] = [];
     let headerWritten = false;
+    let rowCount = 0;
 
     while (hasMore) {
       const batch = (await this.prisma.adminAuditLog.findMany({
@@ -93,6 +94,7 @@ export class AuditLogService {
 
       for (const row of batch) {
         lines.push(this.csvLine(row));
+        rowCount += 1;
       }
 
       hasMore = batch.length === batchSize;
@@ -103,7 +105,7 @@ export class AuditLogService {
       lines.push(this.csvHeader());
     }
 
-    return lines.join('\n');
+    return { csv: lines.join('\n'), rowCount };
   }
 
   private csvHeader(): string {
@@ -162,10 +164,10 @@ export class AuditLogService {
     if (query.action) where.action = query.action;
     if (query.targetType) where.targetType = query.targetType;
     if (query.targetId) where.targetId = query.targetId;
-    if (query.startDate || query.endDate) {
+    if (query.from || query.to) {
       where.createdAt = {
-        ...(query.startDate ? { gte: new Date(query.startDate) } : {}),
-        ...(query.endDate ? { lte: new Date(query.endDate) } : {}),
+        ...(query.from ? { gte: new Date(query.from) } : {}),
+        ...(query.to ? { lte: new Date(query.to) } : {}),
       };
     }
 

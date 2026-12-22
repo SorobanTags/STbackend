@@ -6,7 +6,7 @@ import { PollerHealthIndicator } from './poller-health.indicator';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [NotificationsModule, EnrollmentsModule, CoursesModule],
+  imports: [NotificationsModule],
   providers: [EventsService, PollerHealthIndicator],
   controllers: [EventsController],
   exports: [EventsService, PollerHealthIndicator],

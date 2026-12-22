@@ -1,5 +1,6 @@
 import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { JwtStrategy } from './jwt.strategy';
+import { tenantContext } from '../../common/tenant/tenant-context';
 
 describe('JwtStrategy', () => {
   const config = { get: jest.fn().mockReturnValue('access-secret') };
@@ -115,6 +116,69 @@ describe('JwtStrategy', () => {
         role: 'STUDENT',
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('accepts a user when the token and resolved tenant match', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      stellarAddress: 'GABC',
+      googleId: null,
+      role: 'STUDENT',
+      isBanned: false,
+      isSuspended: false,
+      suspendedUntil: null,
+      tenantId: 'tenant-a',
+    });
+    const strategy = new JwtStrategy(config as any, prisma as any);
+
+    const result = await tenantContext.run({ tenantId: 'tenant-a', tenantSlug: 'a' }, () =>
+      strategy.validate({ sub: 'user-1', role: 'STUDENT', tenantId: 'tenant-a' }),
+    );
+
+    expect(result).toMatchObject({ id: 'user-1', tenantId: 'tenant-a' });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ tenantId: true }),
+      }),
+    );
+  });
+
+  it('rejects a user accessing a different resolved tenant', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      stellarAddress: 'GABC',
+      googleId: null,
+      role: 'STUDENT',
+      isBanned: false,
+      isSuspended: false,
+      suspendedUntil: null,
+      tenantId: 'tenant-a',
+    });
+    const strategy = new JwtStrategy(config as any, prisma as any);
+
+    await expect(
+      tenantContext.run({ tenantId: 'tenant-b', tenantSlug: 'b' }, () =>
+        strategy.validate({ sub: 'user-1', role: 'STUDENT', tenantId: 'tenant-a' }),
+      ),
+    ).rejects.toThrow('Token does not belong to the resolved tenant');
+  });
+
+  it('requires tenant context for tenant-bound users', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      stellarAddress: 'GABC',
+      googleId: null,
+      role: 'STUDENT',
+      isBanned: false,
+      isSuspended: false,
+      suspendedUntil: null,
+      tenantId: 'tenant-a',
+    });
+    const strategy = new JwtStrategy(config as any, prisma as any);
+
+    await expect(
+      strategy.validate({ sub: 'user-1', role: 'STUDENT', tenantId: 'tenant-a' }),
+    ).rejects.toThrow('Tenant context is required');
   });
 
   it('rejects a refresh token presented as an access token', async () => {

@@ -47,6 +47,10 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  TENANT_BASE_DOMAIN?: string;
+
+  @IsOptional()
+  @IsString()
   @MinLength(1)
   API_PREFIX?: string;
 

@@ -4,6 +4,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
+import { getTenantId } from '../../common/tenant/tenant-context-accessor';
 
 interface UserCacheEntry {
   id: string;
@@ -13,6 +14,7 @@ interface UserCacheEntry {
   isBanned: boolean;
   isSuspended: boolean;
   suspendedUntil: string | null;
+  tenantId?: string | null;
 }
 
 @Injectable()
@@ -64,6 +66,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           isBanned: true,
           isSuspended: true,
           suspendedUntil: true,
+          tenantId: true,
         },
       });
 
@@ -79,6 +82,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         isBanned: dbUser.isBanned,
         isSuspended: dbUser.isSuspended,
         suspendedUntil: dbUser.suspendedUntil ? dbUser.suspendedUntil.toISOString() : null,
+        tenantId: (dbUser as any).tenantId ?? null,
       };
 
       if (this.cacheService) {
@@ -89,6 +93,18 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           expiresAt: Date.now() + 30000,
         });
       }
+    }
+
+    const resolvedTenantId = getTenantId();
+    const tokenTenantId = (payload as any).tenantId ?? user.tenantId ?? null;
+
+    if (resolvedTenantId && user.role !== 'ADMIN' && tokenTenantId !== resolvedTenantId) {
+      throw new UnauthorizedException('Token does not belong to the resolved tenant');
+    }
+    if (!resolvedTenantId && tokenTenantId && user.role !== 'ADMIN') {
+      throw new UnauthorizedException(
+        'Tenant context is required; provide X-Tenant-Id or use a tenant subdomain',
+      );
     }
 
     if (user.isBanned) {
@@ -110,6 +126,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       isBanned: user.isBanned,
       isSuspended: user.isSuspended,
       jti: payload.jti,
+      ...(tokenTenantId ? { tenantId: tokenTenantId } : {}),
     };
   }
 }

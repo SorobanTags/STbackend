@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { tenantContext } from '../../common/tenant/tenant-context';
 import {
   hashRefreshToken,
   parseDurationMs,
@@ -140,6 +141,21 @@ describe('RefreshTokenService', () => {
       const created = mockPrisma.refreshToken.create.mock.calls[0][0].data;
       expect(created.familyId).toEqual(expect.any(String));
       expect(created.tokenHash).not.toBe('refresh-1');
+    });
+
+    it('includes the active tenant id in the access token payload', async () => {
+      mockJwt.sign.mockClear();
+
+      await tenantContext.run({ tenantId: 'tenant-1', tenantSlug: 'acme' }, () =>
+        service.issueTokenPair(user),
+      );
+
+      const accessPayload = mockJwt.sign.mock.calls.find(
+        ([payload]: any[]) => payload.typ !== 'refresh',
+      )?.[0];
+      expect(accessPayload).toEqual(
+        expect.objectContaining({ sub: user.id, tenantId: 'tenant-1' }),
+      );
     });
 
     it('tracks family id and the next generation when rotating within a family', async () => {

@@ -10,6 +10,7 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { SessionsService, DeviceMetadata } from './sessions.service';
+import { getTenantId } from '../../common/tenant/tenant-context-accessor';
 
 export interface GoogleIdentity {
   googleId: string;
@@ -94,6 +95,7 @@ export class GoogleAuthService {
       ? null
       : await this.prisma.user.findUnique({ where: { email: identity.email } });
     const existing = existingByGoogle ?? existingByEmail;
+    const tenantId = getTenantId();
 
     try {
       const user = existing
@@ -104,6 +106,7 @@ export class GoogleAuthService {
               email: existing.email ?? identity.email,
               name: existing.name ?? identity.name,
               avatarUrl: existing.avatarUrl ?? identity.avatarUrl,
+              ...(tenantId && !(existing as any).tenantId ? { tenantId } : {}),
             },
           })
         : await this.prisma.user.create({
@@ -113,6 +116,7 @@ export class GoogleAuthService {
               name: identity.name,
               avatarUrl: identity.avatarUrl,
               role: 'STUDENT',
+              ...(tenantId ? { tenantId } : {}),
             },
           });
 

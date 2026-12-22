@@ -107,7 +107,7 @@ export class WebhookSignatureMiddleware implements NestMiddleware {
     }
   }
 
-  use(req: Request & { rawBody?: Buffer } & Record<string, unknown>, _res: Response, next: NextFunction) {
+  use(req: Request & { rawBody?: Buffer; _webhookSignatureSkipped?: boolean }, _res: Response, next: NextFunction) {
     // ------------------------------------------------------------------ //
     // 0. Check whether WebhookSkipGuard already stamped this request.
     //    Routes decorated with @SkipWebhookSignature() have the guard run

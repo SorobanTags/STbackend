@@ -5,18 +5,19 @@ import {
   Logger,
   HttpException,
   HttpStatus,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
+import { SmsService } from '../notifications/sms.service';
+import { randomInt } from 'crypto';
 
 export class TooManyRequestsException extends HttpException {
   constructor(message: string = 'Too Many Requests') {
     super(message, HttpStatus.TOO_MANY_REQUESTS);
   }
 }
-import * as africastalking from 'africastalking';
-
 const OTP_EXPIRY_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
@@ -26,30 +27,19 @@ const OTP_RATE_LIMIT_WINDOW_SECONDS = OTP_RATE_LIMIT_WINDOW_MS / 1000;
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger(OtpService.name);
-  private readonly smsClient: any;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly cache: CacheService,
-  ) {
-    const username = this.config.get<string>('AFRICASTALKING_USERNAME');
-    const apiKey = this.config.get<string>('AFRICASTALKING_API_KEY');
-
-    if (!username || !apiKey) {
-      this.logger.warn(
-        'Africa\'s Talking credentials not configured. SMS functionality will be disabled.',
-      );
-    } else {
-      this.smsClient = africastalking({ username, apiKey }).SMS;
-    }
-  }
+    private readonly sms: SmsService,
+  ) {}
 
   /**
    * Generate a random 6-digit OTP
    */
   private generateOtp(): string {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return randomInt(100000, 1000000).toString();
   }
 
   /**
@@ -59,19 +49,13 @@ export class OtpService {
    */
   private async checkRateLimit(phoneNumber: string): Promise<void> {
     const key = `otp:rate-limit:${phoneNumber}`;
+    const count = await this.cache.increment(key, OTP_RATE_LIMIT_WINDOW_SECONDS);
 
-    const current = (await this.cache.get<number>(key)) ?? 0;
-
-    if (current >= OTP_RATE_LIMIT_MAX_REQUESTS) {
-      const ttl = await this.cache.ttl(key);
-      const remainingSeconds = ttl > 0 ? ttl : OTP_RATE_LIMIT_WINDOW_SECONDS;
+    if (count > OTP_RATE_LIMIT_MAX_REQUESTS) {
       throw new TooManyRequestsException(
-        `Too many OTP requests. Please try again in ${remainingSeconds} seconds.`,
+        `Too many OTP requests. Please try again in ${OTP_RATE_LIMIT_WINDOW_SECONDS} seconds.`,
       );
     }
-
-    const next = current + 1;
-    await this.cache.set(key, next, OTP_RATE_LIMIT_WINDOW_SECONDS);
   }
 
   /**
@@ -97,8 +81,7 @@ export class OtpService {
     const otp = this.generateOtp();
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
-    // Store OTP in database
-    await this.prisma.phoneOtp.create({
+    const record = await this.prisma.phoneOtp.create({
       data: {
         userId,
         phoneNumber,
@@ -108,30 +91,27 @@ export class OtpService {
       },
     });
 
-    // Send SMS
-    if (!this.smsClient) {
-      this.logger.warn(`SMS client not configured. OTP for ${phoneNumber}: ${otp}`);
-      // In development, log the OTP (remove in production)
-      if (this.config.get<string>('NODE_ENV') === 'development') {
-        this.logger.log(`[DEV] OTP for ${phoneNumber}: ${otp}`);
-      }
-      return;
-    }
-
     try {
-      const senderId = this.config.get<string>('AFRICASTALKING_SENDER_ID', 'SorobanLard');
-      const message = `Your SorobanLard verification code is: ${otp}. Valid for ${OTP_EXPIRY_MINUTES} minutes.`;
-
-      await this.smsClient.send({
-        to: [phoneNumber],
-        message,
-        from: senderId,
+      await this.sms.sendSms({
+        userId,
+        phoneNumber,
+        countryCode,
+        templateKey: 'ACCOUNT_VERIFICATION',
+        templateData: {
+          name: 'Student',
+          code: otp,
+          minutes: OTP_EXPIRY_MINUTES,
+        },
       });
 
       this.logger.log(`OTP sent successfully to ${phoneNumber}`);
     } catch (error) {
       this.logger.error(`Failed to send OTP to ${phoneNumber}:`, error);
-      throw new BadRequestException('Failed to send OTP. Please try again.');
+      await this.prisma.phoneOtp.update({
+        where: { id: record.id },
+        data: { isUsed: true },
+      });
+      throw new ServiceUnavailableException('Failed to send OTP. Please try again.');
     }
   }
 

@@ -65,6 +65,16 @@ export class RateLimitMiddleware implements NestMiddleware {
 
     let bucket = this.buckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
+      if (!bucket && this.buckets.size >= this.maxBuckets) {
+        const sorted = [...this.buckets.entries()].sort(
+          (a, b) => a[1].resetAt - b[1].resetAt,
+        );
+        const toEvict = sorted.slice(
+          0,
+          this.buckets.size - this.maxBuckets + 1,
+        );
+        for (const [evictedKey] of toEvict) this.buckets.delete(evictedKey);
+      }
       bucket = { count: 0, resetAt: now + this.windowMs };
       this.buckets.set(key, bucket);
     }

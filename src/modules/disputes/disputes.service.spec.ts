@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DisputeReferenceType } from '@prisma/client';
 import { DisputesService } from './disputes.service';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService } from '../../common/prisma/prisma.service';
 
 describe('DisputesService.validateReference', () => {
   let service: DisputesService;

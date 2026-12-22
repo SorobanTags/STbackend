@@ -43,13 +43,6 @@ export interface QueryRawEventsInput {
   limit?: number;
 }
 
-const MAX_PROPERTIES_BYTES = 16_384;
-
-export interface TrackEventContext {
-  userId?: string;
-  ipAddress?: string;
-}
-
 export interface RejectedEvent {
   index: number;
   reason: string;
@@ -91,9 +84,12 @@ export class AnalyticsService {
    * A `createMany` count lower than the number of valid events is surfaced via
    * `ingested` so callers can detect partial writes.
    */
-  async trackEventsBatch(dto: {
-    events: TrackAnalyticsEventDto[];
-  }): Promise<TrackEventsBatchResult> {
+  async trackEventsBatch(
+    dto: {
+      events: TrackAnalyticsEventDto[];
+    },
+    context: TrackEventContext = {},
+  ): Promise<TrackEventsBatchResult> {
     if (!dto.events || dto.events.length === 0) {
       throw new BadRequestException('events array must not be empty');
     }
@@ -129,6 +125,9 @@ export class AnalyticsService {
           eventType: event.eventType.trim(),
           path: event.path ?? null,
           properties: (event.properties ?? {}) as any,
+          userId: event.userId ?? context.userId ?? null,
+          ipAddress: context.ipAddress ?? null,
+          userAgent: event.userAgent ?? context.userAgent ?? null,
         })),
       });
       ingested = result.count;
@@ -156,7 +155,7 @@ export class AnalyticsService {
       throw new BadRequestException('eventType is required');
     }
 
-    const isKnown = ANALYTICS_EVENT_TYPES.includes(dto.eventType);
+    const isKnown = (ANALYTICS_EVENT_TYPES as readonly string[]).includes(dto.eventType);
     const isCustom = /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(dto.eventType);
     if (!isKnown && !isCustom) {
       throw new BadRequestException(`unknown eventType: ${dto.eventType}`);
@@ -185,16 +184,11 @@ export class AnalyticsService {
 
     const grouped = await this.prisma.analyticsEvent.groupBy({
       by: ['eventType'],
-      where: {
-        createdAt: {
-          gte: new Date(from),
-          lte: new Date(to),
-        },
-      },
+      where,
       _count: { _all: true },
     });
 
-    const byEventType = rows.map((row: any) => ({
+    const byEventType = grouped.map((row: any) => ({
       eventType: row.eventType,
       count: row._count?._all ?? 0,
     }));
@@ -205,14 +199,13 @@ export class AnalyticsService {
 
   async queryRawEvents(input: QueryRawEventsInput) {
     const page = Math.max(1, input.page ?? 1);
-    const limit = Math.min(100, Math.max(1, input.limit ?? 20));
+    const limit = Math.min(200, Math.max(1, input.limit ?? 20));
 
     const where: any = {
       occurredAt: this.boundedRange(input.from, input.to),
     };
     if (input.eventType) {
       where.eventType = input.eventType;
-    }
     }
 
     const [data, total] = await Promise.all([
@@ -235,7 +228,54 @@ export class AnalyticsService {
       },
     };
   }
-        orderBy: { occurredAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
+
+  private boundedRange(from?: string, to?: string): { gte: Date; lte: Date } {
+    if (!from || !to) {
+      throw new BadRequestException('Both from and to are required');
+    }
+    const start = new Date(from);
+    const end = new Date(to);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      throw new BadRequestException('Invalid from/to date');
+    }
+    if (end.getTime() < start.getTime()) {
+      throw new BadRequestException('to must be greater than or equal to from');
+    }
+    const days = (end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000);
+    if (days > MAX_RANGE_DAYS) {
+      throw new BadRequestException(`Date range must be at most ${MAX_RANGE_DAYS} days`);
+    }
+    return { gte: start, lte: end };
+  }
+
+  async exportAnalyticsEventsCsv(input: QueryRawEventsInput) {
+    const where: any = {
+      occurredAt: this.boundedRange(input.from, input.to),
+    };
+    if (input.eventType) where.eventType = input.eventType;
+    if ((input as any).userId) where.userId = (input as any).userId;
+    if ((input as any).sessionId) where.sessionId = (input as any).sessionId;
+
+    const rows = await this.prisma.analyticsEvent.findMany({
+      where,
+      orderBy: { occurredAt: 'desc' },
+      take: 10_000,
+    });
+
+    const escape = (value: unknown) => {
+      if (value === null || value === undefined) return '';
+      const str = value instanceof Date ? value.toISOString() : typeof value === 'object' ? JSON.stringify(value) : String(value);
+      return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const header = ['id', 'eventType', 'userId', 'sessionId', 'path', 'occurredAt', 'properties'];
+    const lines = [
+      header.join(','),
+      ...rows.map((row: any) =>
+        [row.id, row.eventType, row.userId, row.sessionId, row.path, row.occurredAt, row.properties]
+          .map(escape)
+          .join(','),
+      ),
+    ];
+    return { csv: lines.join('\n'), rowCount: rows.length };
+  }
 }

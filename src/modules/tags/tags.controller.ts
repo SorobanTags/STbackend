@@ -210,6 +210,6 @@ export class TagsController {
     @Param('courseId') courseId: string,
     @CurrentUser('id') adminId: string,
   ) {
-    return this.tagsService.detachFromCourse(tagId, courseId, adminId);
+    return this.tagsService.detachFromCourse(tagId, adminId, { courseId });
   }
 }

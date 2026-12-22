@@ -4,6 +4,7 @@
 import { Injectable, NestInterceptor, ExecutionContext, CallHandler, Logger } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable, of } from 'rxjs';
+import { getTenantId } from '../tenant/tenant-context-accessor';
 import { tap } from 'rxjs/operators';
 import { CacheService } from './cache.service';
 import {
@@ -72,10 +73,12 @@ export class HttpCacheInterceptor implements NestInterceptor {
       ? 'anonymous'
       : (request.user?.id as string | undefined) ?? 'anonymous';
 
+    const tenantId = getTenantId() ?? 'global';
     const key = this.cache.buildKey(namespace, {
       ...request.params,
       ...request.query,
       _uid: userId,
+      _tid: tenantId,
     });
 
     const cached = await this.cache.get(key);

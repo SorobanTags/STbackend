@@ -9,6 +9,7 @@ import { SessionsService, DeviceMetadata } from './sessions.service';
 
 import { TwoFactorService } from './two-factor.service';
 import { Optional } from '@nestjs/common';
+import { getTenantId } from '../../common/tenant/tenant-context-accessor';
 
 /**
  * How many milliseconds of clock-skew between client and server we tolerate
@@ -196,13 +197,18 @@ export class AuthService {
       }
     }
 
+    const tenantId = getTenantId();
     const user = await this.prisma.user.upsert({
       where: { stellarAddress },
       create: {
         stellarAddress,
         role: role ?? 'STUDENT',
+        ...(tenantId ? { tenantId } : {}),
       },
-      update: { updatedAt: new Date() },
+      update: {
+        updatedAt: new Date(),
+        ...(tenantId && !existing?.tenantId ? { tenantId } : {}),
+      },
     });
 
     // ---- 9. Track referral for brand-new registrations only ----

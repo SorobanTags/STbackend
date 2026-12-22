@@ -13,3 +13,6 @@ coverage/
 .claude/
 issue.md
 skills-lock.json
+# Deployment state and secrets
+deploy/nginx/upstream/
+deploy/secrets/

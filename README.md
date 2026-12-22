@@ -344,6 +344,8 @@ checks the migration history against `prisma/schema.prisma`.
 
 ## Production Checklist
 
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for shutdown, rollback, blue-green deployment and monitoring.
+
 - [ ] Replace in-memory nonce store with Redis
 - [ ] Wire up `Keypair.verify()` in `auth.service.ts`
 - [ ] Swap local file upload (UploadsModule) for AWS S3 or Cloudinary

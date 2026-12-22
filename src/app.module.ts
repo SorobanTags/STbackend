@@ -12,6 +12,7 @@ import { QueueModule }   from './common/queue/queue.module';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 import { WebhookSignatureMiddleware } from './common/middleware/webhook-signature.middleware';
 import { RoleThrottlerGuard } from './common/guards/role-throttler.guard';
+import { MetricsModule } from './common/metrics/metrics.module';
 import { validateEnv }   from './config/env.validation';
 
 import { AuthModule }         from './modules/auth/auth.module';
@@ -69,6 +70,7 @@ import { KycModule } from './modules/kyc/kyc.module';
     StellarModule,
     CacheModule,
     QueueModule,
+    MetricsModule,
 
     AuthModule,
     UsersModule,

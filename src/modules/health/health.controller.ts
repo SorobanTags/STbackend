@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import {
   HealthCheck,
   HealthCheckService,
@@ -10,6 +10,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { PollerHealthIndicator } from '../events/poller-health.indicator';
 import { CacheService } from '../../common/cache/cache.service';
+import { shutdownState } from '../../common/shutdown/graceful-shutdown';
 import { SearchService } from '../search/search.service';
 
 @ApiTags('health')
@@ -31,6 +32,9 @@ export class HealthController {
       'Readiness probe: checks Postgres (Prisma), Redis, Meilisearch and the event-poller checkpoint',
   })
   check() {
+    if (shutdownState.draining) {
+      throw new ServiceUnavailableException('Shutting down');
+    }
     return this.health.check([
       () => this.prismaHealth.pingCheck('database', this.prisma),
       () => this.redisPingIndicator(),

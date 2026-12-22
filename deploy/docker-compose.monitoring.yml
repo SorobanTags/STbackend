@@ -1,0 +1,35 @@
+name: slbackend-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    ports: ['127.0.0.1:9090:9090']
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    secrets: [metrics_token]
+    networks: [slbackend]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    ports: ['127.0.0.1:9093:9093']
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets: [alert_webhook_url]
+    networks: [slbackend]
+
+secrets:
+  metrics_token:
+    file: ./secrets/metrics_token
+  alert_webhook_url:
+    file: ./secrets/alert_webhook_url
+
+volumes:
+  prometheus_data:
+
+networks:
+  slbackend:
+    external: true

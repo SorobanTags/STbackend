@@ -46,6 +46,22 @@ export class EnvironmentVariables {
   PORT?: string;
 
   @IsOptional()
+  @Matches(/^\d+$/, { message: 'SHUTDOWN_DRAIN_DELAY_MS must be a non-negative integer' })
+  SHUTDOWN_DRAIN_DELAY_MS?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'SHUTDOWN_TIMEOUT_MS must be a non-negative integer' })
+  SHUTDOWN_TIMEOUT_MS?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'TRUST_PROXY_HOPS must be a non-negative integer' })
+  TRUST_PROXY_HOPS?: string;
+
+  @IsOptional()
+  @IsString()
+  METRICS_TOKEN?: string;
+
+  @IsOptional()
   @IsString()
   @MinLength(1)
   API_PREFIX?: string;

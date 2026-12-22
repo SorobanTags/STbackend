@@ -341,6 +341,25 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   RATE_LIMIT_EXEMPT_IPS?: string;
+
+  // ----------------------------------------------------------
+  // Public endpoint rate limiting (issue #183)
+  // ----------------------------------------------------------
+  @IsOptional()
+  @Matches(/^(true|false)$/, { message: 'PUBLIC_RATE_LIMIT_ENABLED must be "true" or "false"' })
+  PUBLIC_RATE_LIMIT_ENABLED?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, { message: 'PUBLIC_RATE_LIMIT_WINDOW_MS must be a positive integer' })
+  PUBLIC_RATE_LIMIT_WINDOW_MS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, { message: 'PUBLIC_RATE_LIMIT_MAX must be a positive integer' })
+  PUBLIC_RATE_LIMIT_MAX?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]\d*$/, { message: 'PUBLIC_RATE_LIMIT_MAX_BUCKETS must be a positive integer' })
+  PUBLIC_RATE_LIMIT_MAX_BUCKETS?: string;
 }
 
 /**

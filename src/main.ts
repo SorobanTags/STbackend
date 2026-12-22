@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { Logger } from 'nestjs-pino';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { createGlobalValidationPipe } from './common/pipes/global-validation.pipe';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -17,6 +18,7 @@ async function bootstrap() {
 
   app.useLogger(logger);
   app.setGlobalPrefix(config.get<string>('API_PREFIX', 'api/v1'));
+  app.useGlobalPipes(createGlobalValidationPipe());
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new TransformInterceptor());
   app.use(helmet());

@@ -8,8 +8,7 @@ import {
   HttpCode,
   HttpStatus,
   Header,
-  StreamableFile,
-} from '@nestjs/common';
+  StreamableFile, Query} from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
@@ -21,6 +20,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { DataExportService } from './data-export.service';
 import { RequestDataExportDto } from './dto/request-data-export.dto';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('privacy')
 @ApiBearerAuth()
@@ -58,8 +58,8 @@ export class DataExportController {
    */
   @Get()
   @ApiOperation({ summary: 'List your data export requests' })
-  listMyExports(@CurrentUser('id') userId: string) {
-    return this.dataExportService.listMyExports(userId);
+  listMyExports(@CurrentUser('id') userId: string, @Query() pagination: PaginationQueryDto) {
+    return this.dataExportService.listMyExports(userId, pagination);
   }
 
   /**

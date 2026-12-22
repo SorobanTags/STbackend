@@ -4,6 +4,8 @@ import { CreateCommentDto } from './dto/create-comment.dto';
 import { ReviewCommentDto } from './dto/review-comment.dto';
 import { CommentReviewStatus } from '@prisma/client';
 import Filter from 'bad-words';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 @Injectable()
 export class CommentModerationService {
@@ -63,29 +65,29 @@ export class CommentModerationService {
     });
   }
 
-  async findCommentsForDiscussion(discussionId: string) {
-    return this.prisma.discussionComment.findMany({
+  async findCommentsForDiscussion(discussionId: string, pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.discussionComment, {
       where: {
         discussionId,
         hidden: false,
       },
       orderBy: { createdAt: 'desc' },
-    });
+    }, pagination);
   }
 
   async findCommentById(id: string) {
     return this.prisma.discussionComment.findUnique({ where: { id } });
   }
 
-  async findFlaggedComments() {
-    return this.prisma.discussionComment.findMany({
+  async findFlaggedComments(pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.discussionComment, {
       where: {
         flaggedCount: {
           gt: 0,
         },
       },
       orderBy: { createdAt: 'desc' },
-    });
+    }, pagination);
   }
 
   async getModerationSummary() {

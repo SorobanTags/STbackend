@@ -1,48 +1,77 @@
-// dto/create-course.dto.ts
+// dto/create-course.dto.ts — validation tightened in #184
 import {
-  IsString, IsNotEmpty, IsOptional, IsNumber,
-  IsInt, Min, Max,
+  IsString, IsNotEmpty, IsOptional,
+  IsInt, Min, Max, Matches, Length, MaxLength, IsIn,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsUsdcAmount } from '../../../common/validators/monetary.validator';
+import { COURSE_LEVELS, COURSE_LIMITS, IsMediaUrl, NormalizeLevel, Trim, TrimEnds } from './course-fields';
 
 export class CreateCourseDto {
-  @ApiProperty({ example: 'COURSE-TAILORING-001' })
-  @IsString() @IsNotEmpty()
+  @ApiProperty({
+    example: 'COURSE-TAILORING-001',
+    description: 'On-chain course id: 3–64 letters, digits, "-" or "_", starting with a letter or digit',
+  })
+  @Trim()
+  @IsString()
+  @Matches(COURSE_LIMITS.idPattern, {
+    message: 'courseId must be 3–64 letters, digits, "-" or "_", starting with a letter or digit',
+  })
   courseId: string;
 
-  @ApiProperty({ example: 'Professional Tailoring from Scratch' })
-  @IsString() @IsNotEmpty()
+  @ApiProperty({ example: 'Professional Tailoring from Scratch', minLength: 5, maxLength: 120 })
+  @Trim()
+  @IsString()
+  @Length(COURSE_LIMITS.titleMin, COURSE_LIMITS.titleMax)
   title: string;
 
-  @ApiProperty({ required: false })
-  @IsOptional() @IsString()
+  @ApiPropertyOptional({ maxLength: 5000 })
+  @TrimEnds()
+  @IsOptional()
+  @IsString()
+  @MaxLength(COURSE_LIMITS.descriptionMax)
   description?: string;
 
   @ApiProperty({ example: 'Tailoring', description: 'e.g. Tailoring, Makeup, Baking, Photography' })
-  @IsString() @IsNotEmpty()
+  @Trim()
+  @IsString()
+  @IsNotEmpty()
+  @Length(COURSE_LIMITS.categoryMin, COURSE_LIMITS.categoryMax)
   category: string;
 
-  @ApiProperty({ required: false, example: 'Beginner' })
-  @IsOptional() @IsString()
+  @ApiPropertyOptional({ enum: COURSE_LEVELS, default: 'Beginner' })
+  @NormalizeLevel()
+  @IsOptional()
+  @IsIn(COURSE_LEVELS as unknown as string[], { message: `level must be one of: ${COURSE_LEVELS.join(', ')}` })
   level?: string;
 
-  @ApiProperty({ required: false, example: 'English' })
-  @IsOptional() @IsString()
+  @ApiPropertyOptional({ example: 'English', default: 'English' })
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @Length(COURSE_LIMITS.languageMin, COURSE_LIMITS.languageMax)
   language?: string;
 
-  @ApiProperty({ required: false })
-  @IsOptional() @IsString()
+  @ApiPropertyOptional({ description: 'https URL or /uploads/ path' })
+  @IsOptional()
+  @IsMediaUrl()
   thumbnailUrl?: string;
 
-  @ApiProperty({ required: false })
-  @IsOptional() @IsString()
+  @ApiPropertyOptional({ description: 'https URL or /uploads/ path' })
+  @IsOptional()
+  @IsMediaUrl()
   previewVideoUrl?: string;
 
-  @ApiProperty({ example: 50, description: 'Price in USDC' })
-  @IsNumber() @Min(0)
+  @ApiProperty({ example: 50, description: 'Price in USDC (0 for free, up to 7 decimals)' })
+  @IsUsdcAmount({ allowZero: true })
+  @Min(0)
+  @Max(COURSE_LIMITS.priceMax)
   price: number;
 
-  @ApiProperty({ required: false, example: 20 })
-  @IsOptional() @IsInt() @Min(0) @Max(100)
+  @ApiPropertyOptional({ example: 20, description: 'Admins only; ignored for instructors' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
   platformFeePercent?: number;
 }

@@ -7,8 +7,7 @@ import {
   Param,
   UseGuards,
   HttpCode,
-  HttpStatus,
-} from '@nestjs/common';
+  HttpStatus, Query} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ExamsService, ExamEligibility } from './exams.service';
 import { CreateExamDto } from './dto/create-exam.dto';
@@ -17,6 +16,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('exams')
 @Controller('exams')
@@ -71,8 +71,9 @@ export class ExamsController {
   async getAttemptHistory(
     @CurrentUser('id') userId: string,
     @Param('id') examId: string,
+    @Query() pagination: PaginationQueryDto,
   ) {
-    return this.examsService.getAttemptHistory(userId, examId);
+    return this.examsService.getAttemptHistory(userId, examId, pagination);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

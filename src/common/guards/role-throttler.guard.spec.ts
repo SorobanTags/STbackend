@@ -45,6 +45,24 @@ describe('RoleThrottlerGuard', () => {
     jest.useRealTimers();
   });
 
+  it('never throttles health probes', async () => {
+    const response = { setHeader: jest.fn(), status: jest.fn() };
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          headers: {}, ip: '10.0.0.1', originalUrl: '/api/v1/health/live',
+        }),
+        getResponse: () => response,
+      }),
+    } as unknown as ExecutionContext;
+
+    // The anonymous limit in this suite is 1.
+    for (let i = 0; i < 3; i += 1) {
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+    }
+    expect(response.status).not.toHaveBeenCalled();
+  });
+
   it('applies the student limit and configured window TTL', async () => {
     const { context, response } = createContext('STUDENT', 'student-1');
 

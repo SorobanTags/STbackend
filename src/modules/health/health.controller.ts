@@ -39,6 +39,21 @@ export class HealthController {
     ]);
   }
 
+  @Get('live')
+  @ApiOperation({
+    summary: 'Liveness probe: the process is serving requests (no dependency checks)',
+  })
+  live() {
+    return { status: 'ok', uptimeSeconds: Math.floor(process.uptime()) };
+  }
+
+  @Get('ready')
+  @HealthCheck()
+  @ApiOperation({ summary: 'Readiness probe: same dependency checks as GET /health' })
+  ready() {
+    return this.check();
+  }
+
   @Get('checkpoint')
   @ApiOperation({
     summary: 'Current Stellar event-poller ledger checkpoint (crash recovery)',

@@ -115,6 +115,11 @@ describe('CacheService', () => {
     expect(mockRedis.del).toHaveBeenNthCalledWith(2, 'cache:courses:2');
   });
 
+  it('ping() rejects when Redis is unreachable so readiness can fail', async () => {
+    mockRedis.ping.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await expect(service.ping()).rejects.toThrow('ECONNREFUSED');
+  });
+
   describe('CacheService.invalidateNamespace', () => {
     let redis: {
       scan: jest.Mock;
@@ -131,7 +136,8 @@ describe('CacheService', () => {
       config = {
         get: jest.fn().mockReturnValue(undefined),
       };
-      service = new CacheService(redis as any, config as unknown as ConfigService);
+      service = new CacheService(config as unknown as ConfigService);
+      (service as any).redis = redis;
       (service as any).logger = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
     });
 
@@ -168,13 +174,12 @@ describe('CacheService', () => {
     it('logs a warning with the deleted count when Redis errors during SCAN', async () => {
       redis.scan.mockRejectedValueOnce(new Error('redis down'));
 
-      await expect(service.invalidateNamespace('ns')).rejects.toThrow('redis down');
+      await expect(service.invalidateNamespace('ns')).resolves.toBe(0);
 
       expect((service as any).logger.warn).toHaveBeenCalledTimes(1);
       const warnMessage = (service as any).logger.warn.mock.calls[0][0];
       expect(warnMessage).toContain('ns');
       expect(warnMessage).toContain('0');
     });
-  });
   });
 });

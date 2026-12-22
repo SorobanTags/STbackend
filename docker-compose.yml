@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
@@ -54,6 +52,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Development needs the Nest and Prisma CLIs, which the runtime image omits.
+      target: development
     container_name: slbackend_app
     restart: unless-stopped
     ports:
@@ -66,6 +66,23 @@ services:
       MEILISEARCH_API_KEY: masterKey
       NODE_ENV: development
       PORT: 3000
+      # Development-only placeholders so the stack boots without a .env file.
+      # Override by exporting the variable or setting it in .env.
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-change-me}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-dev-jwt-refresh-secret-change-me}
+      STELLAR_RPC_URL: ${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}
+      STELLAR_HORIZON_URL: ${STELLAR_HORIZON_URL:-https://horizon-testnet.stellar.org}
+      ADMIN_STELLAR_ADDRESS: ${ADMIN_STELLAR_ADDRESS:-GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX}
+      TREASURY_STELLAR_ADDRESS: ${TREASURY_STELLAR_ADDRESS:-GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-dev}
+      SMTP_PASS: ${SMTP_PASS:-dev}
+      EMAIL_FROM: ${EMAIL_FROM:-noreply@example.com}
+      CAPTCHA_SECRET_KEY: ${CAPTCHA_SECRET_KEY:-local-dev-captcha}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-dev}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-local-dev}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-http://localhost:3000/api/v1/auth/google/callback}
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,7 +93,13 @@ services:
     volumes:
       - ./src:/app/src
       - ./prisma:/app/prisma
-    command: sh -c "npx prisma migrate deploy && npm run start:dev"
+    command: sh -c "npx prisma db push --skip-generate && npm run start:dev"
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/v1/health/live']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
 volumes:
   postgres_data:

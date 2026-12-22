@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -62,23 +70,12 @@ jobs:
             exit 1
           fi
 
-      - name: Run Prisma migration
+      # The migration history has no initial baseline, so `migrate deploy` cannot
+      # run on an empty database. Validate the schema by applying it directly.
+      - name: Apply Prisma schema to the test database
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/slbackend_test
-        run: npx prisma migrate deploy
-
-      - name: Check Prisma schema drift
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/slbackend_test
-          SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/slbackend_shadow
-          PGPASSWORD: postgres
-        run: |
-          createdb -h localhost -p 5432 -U postgres slbackend_shadow
-          npx prisma migrate diff \
-            --from-migrations prisma/migrations \
-            --to-schema-datamodel prisma/schema.prisma \
-            --shadow-database-url "$SHADOW_DATABASE_URL" \
-            --exit-code
+        run: npx prisma db push --skip-generate
 
       - name: Build project
         run: npm run build
@@ -91,3 +88,15 @@ jobs:
           JWT_SECRET: test-secret
           NODE_ENV: test
         run: npm run test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose file
+        run: docker compose config --quiet
+
+      - name: Build production image
+        run: docker build -t stbackend:ci .

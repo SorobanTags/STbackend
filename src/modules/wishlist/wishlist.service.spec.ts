@@ -39,21 +39,6 @@ describe('WishlistService (Issue #70)', () => {
       mockPrisma.wishlistItem.create.mockResolvedValue({
         id: 'wish-1',
         studentId: 'student-1',
-        courseId: 'cour
-      ],
-    }).compile();
-
-    service = module.get<WishlistService>(WishlistService);
-    jest.clearAllMocks();
-  });
-
-  describe('add', () => {
-    it('creates a wishlist item on the happy path', async () => {
-      mockPrisma.course.findFirst.mockResolvedValue({ id: 'course-1' });
-      mockPrisma.wishlistItem.findUnique.mockResolvedValue(null);
-      mockPrisma.wishlistItem.create.mockResolvedValue({
-        id: 'wish-1',
-        studentId: 'student-1',
         courseId: 'course-1',
       });
 
@@ -157,8 +142,6 @@ describe('WishlistService (Issue #70)', () => {
       );
       expect(result.meta.page).toBe(2);
       expect(result.meta.limit).toBe(10);
-    });
-  });
     });
   });
 });

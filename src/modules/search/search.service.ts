@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MeiliSearch } from 'meilisearch';
-import Filter from 'bad-words';
+import Filter = require('bad-words');
 
 /**
  * Interface representing a course document stored in the Meilisearch index.

@@ -41,7 +41,6 @@ describe('OtpService', () => {
   const mockSmsService = {
     sendSms: jest.fn(),
   };
-  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -49,16 +48,8 @@ describe('OtpService', () => {
         OtpService,
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: ConfigService, useValue: mockConfigService },
-  const mockCacheService = {
-    get: jest.fn(),
-    set: jest.fn(),
-    del: jest.fn(),
-    increment: jest.fn(),
-  };
-
-  const mockSmsService = {
-    sendSms: jest.fn(),
-  };
+        { provide: CacheService, useValue: mockCacheService },
+        { provide: SmsService, useValue: mockSmsService },
       ],
     }).compile();
 

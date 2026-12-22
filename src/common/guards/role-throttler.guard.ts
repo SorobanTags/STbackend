@@ -14,6 +14,9 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Response } from 'express';
 
+/** Same exemption as RateLimitMiddleware. */
+const HEALTH_PATH = /^\/api\/v1\/health(?:[/?]|$)/;
+
 interface Bucket {
   count: number;
   resetAt: number;
@@ -71,6 +74,9 @@ export class RoleThrottlerGuard implements CanActivate {
     const http = context.switchToHttp();
     const req = http.getRequest<Record<string, any>>();
     const res = http.getResponse<Response>();
+
+    // Orchestrator probes share one IP and would exhaust the anonymous bucket.
+    if (HEALTH_PATH.test(req.originalUrl ?? '')) return true;
 
     const subject = this.resolveSubject(req);
     const roleBucket =

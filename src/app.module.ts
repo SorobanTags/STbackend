@@ -11,6 +11,7 @@ import { CacheModule }   from './common/cache/cache.module';
 import { QueueModule }   from './common/queue/queue.module';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 import { WebhookSignatureMiddleware } from './common/middleware/webhook-signature.middleware';
+import { RequestResponseLoggingMiddleware } from './common/middleware/request-response-logging.middleware';
 import { RoleThrottlerGuard } from './common/guards/role-throttler.guard';
 import { validateEnv }   from './config/env.validation';
 
@@ -47,6 +48,9 @@ import { BadgesModule } from './modules/badges/badges.module';
 import { PrivacyModule } from './modules/privacy/privacy.module';
 import { QuestionsModule } from './modules/lessons/questions.module';
 import { KycModule } from './modules/kyc/kyc.module';
+import { GraphQLApiModule } from './modules/graphql/graphql.module';
+import { BulkOperationsModule } from './modules/bulk-operations/bulk-operations.module';
+import { WebhooksModule } from './modules/webhooks/webhooks.module';
 
 @Module({
   imports: [
@@ -103,6 +107,9 @@ import { KycModule } from './modules/kyc/kyc.module';
     PrivacyModule,
     QuestionsModule,
     KycModule,
+    GraphQLApiModule,
+    BulkOperationsModule,
+    WebhooksModule,
   ],
   providers: [
     // Issue #72 — role-based throttling runs before every route's own guards
@@ -111,6 +118,9 @@ import { KycModule } from './modules/kyc/kyc.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
+    // Issue #187 — request/response logging
+    consumer.apply(RequestResponseLoggingMiddleware).forRoutes('*');
+
     // Issue #71 — global per-IP rate limiting (runs before all guards)
     consumer.apply(RateLimitMiddleware).forRoutes('*');
 

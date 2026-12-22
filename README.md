@@ -91,6 +91,8 @@ All endpoints prefixed with `/api/v1`. Protected routes require `Authorization: 
 
 See [docs/API_VERSIONING.md](docs/API_VERSIONING.md) for the versioning and deprecation policy, and [docs/WEBHOOKS.md](docs/WEBHOOKS.md) for inbound webhook contracts.
 
+More documentation: [event system architecture](docs/EVENT_SYSTEM.md), [production deployment guide](docs/DEPLOYMENT.md), [database schema](docs/DATABASE_SCHEMA.md) and [rate limiting](docs/RATE_LIMITING.md).
+
 ### Auth
 
 | Method | Path                       | Description                                                                          |

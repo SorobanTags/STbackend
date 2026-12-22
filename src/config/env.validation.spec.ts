@@ -52,4 +52,28 @@ describe('EnvironmentVariables', () => {
     expect(redisPortError?.constraints).toBeDefined();
     expect(Object.keys(redisPortError?.constraints ?? {})).toContain('matches');
   });
+
+  describe('public endpoint rate limiting (#183)', () => {
+    it('accepts valid PUBLIC_RATE_LIMIT_* values', () => {
+      const errors = validate({
+        ...validEnv,
+        PUBLIC_RATE_LIMIT_ENABLED: 'true',
+        PUBLIC_RATE_LIMIT_WINDOW_MS: '60000',
+        PUBLIC_RATE_LIMIT_MAX: '30',
+        PUBLIC_RATE_LIMIT_MAX_BUCKETS: '10000',
+      });
+      expect(errors.filter((e) => e.property.startsWith('PUBLIC_RATE_LIMIT'))).toHaveLength(0);
+    });
+
+    it.each([
+      ['PUBLIC_RATE_LIMIT_ENABLED', 'maybe'],
+      ['PUBLIC_RATE_LIMIT_WINDOW_MS', '0'],
+      ['PUBLIC_RATE_LIMIT_MAX', '-1'],
+      ['PUBLIC_RATE_LIMIT_MAX', 'abc'],
+      ['PUBLIC_RATE_LIMIT_MAX_BUCKETS', '1.5'],
+    ])('rejects %s=%s', (key, value) => {
+      const errors = validate({ ...validEnv, [key]: value });
+      expect(errors.some((e) => e.property === key)).toBe(true);
+    });
+  });
 });

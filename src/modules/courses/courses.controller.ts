@@ -11,6 +11,7 @@ import { SetPrerequisitesDto } from './dto/set-prerequisites.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PublicRateLimit } from '../../common/decorators/public-rate-limit.decorator';
 import { CourseStatus, UserRole } from '@prisma/client';
 import { Cacheable } from '../../common/cache/cache.decorator';
 import { HttpCacheInterceptor } from '../../common/cache/cache.interceptor';
@@ -25,6 +26,7 @@ export class CoursesController {
   // ----------------------------------------------------------
 
   @Get()
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:list', 60)
   @ApiOperation({ summary: 'Browse active courses with pagination and filters' })
@@ -36,12 +38,14 @@ export class CoursesController {
   }
 
   @Get('categories')
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:categories', 300)
   @ApiOperation({ summary: 'List all course categories with counts' })
   getCategories() { return this.coursesService.getCategories(); }
 
   @Get(':id')
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:detail', 120)
   @ApiOperation({ summary: 'Get full course detail including modules and lessons' })

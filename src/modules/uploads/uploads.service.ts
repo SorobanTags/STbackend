@@ -18,7 +18,7 @@ const ALLOWED_MIME_TYPES = [
   'application/pdf',
 ];
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export interface UploadResult extends MediaDeliveryUrls {
   /** @deprecated Prefer cdnUrl — kept for backward compatibility */

@@ -54,34 +54,50 @@ export class CertificatesService {
       throw new ForbiddenException('Student has not passed the required certification exam for this course');
     }
 
-    // Check for existing certificate
-    const existing = await this.prisma.certificate.findFirst({
-      where: { studentId, courseId },
-    });
-    if (existing) throw new ForbiddenException('Certificate already issued for this enrollment');
-
     // Generate a unique certificate ID
     const certificateId = `CERT-${uuidv4().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
 
-    // Create DB record
-    const certificate = await this.prisma.certificate.create({
-      data: {
-        id:                certificateId,
-        studentId,
-        courseId,
-        courseTitle:       enrollment.course.title,
-        instructorAddress: enrollment.course.instructorAddress,
-      },
-      include: { student: true, course: true },
+    // Lock the enrollment row so concurrent requests are serialized: the second
+    // one waits, then sees the first one's certificate. The status is re-read
+    // under the lock in case the enrollment was refunded in the meantime.
+    const certificate = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT "status"::text AS "status" FROM "enrollments"
+        WHERE "id" = ${enrollment.id} FOR UPDATE`;
+      if (locked?.status !== 'COMPLETED') {
+        throw new ForbiddenException('Student has not completed this course yet');
+      }
+
+      const existing = await tx.certificate.findFirst({ where: { studentId, courseId } });
+      if (existing) throw new ForbiddenException('Certificate already issued for this enrollment');
+
+      return tx.certificate.create({
+        data: {
+          id:                certificateId,
+          studentId,
+          courseId,
+          courseTitle:       enrollment.course.title,
+          instructorAddress: enrollment.course.instructorAddress,
+        },
+        include: { student: true, course: true },
+      });
     });
 
     // Durable processing is handled by the BullMQ worker, not the HTTP request.
     // A deterministic job id prevents duplicate PDF jobs on repeated calls.
-    await this.pdfQueue.add(
-      CERTIFICATE_PDF_JOB,
-      { certificateId },
-      { jobId: certificateId, attempts: 5, backoff: { type: 'exponential', delay: 5000 } },
-    );
+    // Queued only after commit, so the worker always finds the record.
+    try {
+      await this.pdfQueue.add(
+        CERTIFICATE_PDF_JOB,
+        { certificateId },
+        { jobId: certificateId, attempts: 5, backoff: { type: 'exponential', delay: 5000 } },
+      );
+    } catch (error) {
+      // Without a job the PDF would never be rendered, and the leftover record
+      // would block every retry. The ID has not been returned to anyone yet.
+      await this.prisma.certificate.delete({ where: { id: certificateId } });
+      throw error;
+    }
 
     this.logger.log(`Certificate issued: ${certificateId} for student ${studentId}, PDF generation queued`);
 

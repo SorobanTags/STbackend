@@ -104,9 +104,8 @@ checkpoint is **not advanced past the failed event**. The same range is retried
 on the next poll. Raw events are inserted before the handler runs, so a retry
 can produce a duplicate `chain_events` row for that event.
 
-Most handlers are idempotent (`updateMany`, status writes, notifications may
-repeat). `handleStudentEnrolled` increments `Course.totalEnrollments`, so a
-replay of that event can double-count. Plan replays accordingly.
+Handlers are idempotent: they use status writes, and notifications carry a
+`dedupeKey` that is unique per user, so a replay does not send them again.
 
 ---
 
@@ -118,8 +117,8 @@ replay of that event can double-count. Plan replays accordingly.
 | `course_approved` | Set course `ACTIVE` and `approvedAt` |
 | `course_paused` | Set course `PAUSED` |
 | `course_archived` | Set course `ARCHIVED` |
-| `student_enrolled` | Increment `Course.totalEnrollments` (backend enrollment record is created by `POST /enrollments`) |
-| `course_completed` | Mark enrollment `COMPLETED`, progress 100%, notify student |
+| `student_enrolled` | Log only (the enrollment record and `Course.totalEnrollments` are written together by `POST /enrollments`) |
+| `course_completed` | Mark `ACTIVE` enrollment `COMPLETED`, progress 100%, notify student |
 | `certificate_issued` | Notify the student; certificate row is created by the admin API |
 | `certificate_revoked` | Set `Certificate.isRevoked = true` |
 | unknown | Logged as a warning; raw event is still stored |
@@ -247,9 +246,8 @@ checkpoint row. Use this procedure:
 
 - Events are stored in `chain_events` **before** handlers run, so replayed events
   create duplicate rows. There is no unique constraint on `(txHash, eventName)`.
-- `student_enrolled` increments a counter; replaying it can inflate
-  `totalEnrollments`. Reconcile counts after a replay if needed.
-- Notifications may be sent again.
+- Notifications created before `dedupeKey` was introduced have no key, so
+  replaying those older events can notify once more.
 - Rewinding a long way can make the poller page through events for a long time
   and may hit RPC retention limits. Prefer replaying the smallest range that
   fixes the incident.

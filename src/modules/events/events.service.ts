@@ -167,7 +167,6 @@ export class EventsService implements OnModuleInit {
       }
     }
     this.isPolling = false;
-    }
   }
 
   // ----------------------------------------------------------
@@ -323,14 +322,9 @@ export class EventsService implements OnModuleInit {
       : [payload, null, null];
 
     this.logger.log(`Student enrolled on-chain: ${studentAddress} → ${courseId}`);
-    // Enrollment is primarily registered via POST /enrollments from the frontend.
-    // This handler updates course stats as a safety net.
-    if (courseId) {
-      await this.prisma.course.updateMany({
-        where: { id: String(courseId) },
-        data: { totalEnrollments: { increment: 1 } },
-      });
-    }
+    // Course stats are incremented in the same transaction that creates the
+    // enrollment row (POST /enrollments or bundle enrollment). Incrementing here
+    // too would count every enrollment twice, and again on each event replay.
   }
 
   private async handleCourseCompleted(payload: any) {
@@ -347,7 +341,9 @@ export class EventsService implements OnModuleInit {
     if (!student) return;
 
     await this.prisma.enrollment.updateMany({
-      where: { studentId: student.id, courseId: String(courseId) },
+      // Only ACTIVE rows: a late or replayed event must not reset completedAt
+      // or flip a REFUNDED enrollment back to COMPLETED.
+      where: { studentId: student.id, courseId: String(courseId), status: 'ACTIVE' },
       data: { status: 'COMPLETED', completedAt: new Date(), progressPercent: 100 },
     });
 
@@ -357,6 +353,7 @@ export class EventsService implements OnModuleInit {
       'Course completed! 🎉',
       `You have completed the course. Your certificate will be issued shortly.`,
       { courseId },
+      `course-completed:${courseId}`,
     );
   }
 
@@ -379,6 +376,7 @@ export class EventsService implements OnModuleInit {
           '🎓 Your certificate is on-chain!',
           `Your certificate (ID: ${certificateId}) has been permanently recorded on the Stellar blockchain.`,
           { certificateId, courseId },
+          `certificate-on-chain:${certificateId}`,
         );
       }
     }

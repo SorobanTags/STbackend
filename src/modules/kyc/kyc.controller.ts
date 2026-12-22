@@ -6,6 +6,7 @@ import {
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
+import { MAX_FILE_SIZE_BYTES } from '../uploads/uploads.service';
 import { KycService } from './kyc.service';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import { ReviewKycDto } from './dto/review-kyc.dto';
@@ -36,7 +37,7 @@ export class KycController {
         { name: 'document', maxCount: 1 },
         { name: 'additional', maxCount: 1 },
       ],
-      { storage: memoryStorage() },
+      { storage: memoryStorage(), limits: { fileSize: MAX_FILE_SIZE_BYTES } },
     ),
   )
   @ApiConsumes('multipart/form-data')

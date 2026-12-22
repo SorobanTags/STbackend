@@ -16,6 +16,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_FILE_SIZE_BYTES } from '../uploads/uploads.service';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiParam, ApiProduces, ApiConsumes } from '@nestjs/swagger';
 import { validateFileMimeType } from './mime-validator';
 import { UserRole } from '@prisma/client';
@@ -120,7 +121,7 @@ export class CertificateTemplatesController {
 
   @Post('upload')
   @HttpCode(HttpStatus.OK)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE_BYTES } }))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload and validate certificate template file' })
   async uploadTemplateFile(@UploadedFile() file: Express.Multer.File) {

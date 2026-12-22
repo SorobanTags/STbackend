@@ -368,7 +368,7 @@ cached. Unknown tokens return `404`; revoked certificates return `410`.
 |---|---|---|
 | Enrollment not completed / exam not passed | No row created | Complete the requirements, retry `POST /certificates` |
 | Certificate already exists | Existing row unchanged | Use the existing certificate or revoke it first |
-| PDF queue unavailable | Certificate row exists, no PDF | Re-queue/redeploy the worker; job id is deterministic |
+| PDF queue unavailable | Request fails and the certificate row is removed | Restore the queue, then issue again |
 | PDF render fails after 5 attempts | Certificate row exists, `pdfUrl = null` | Fix worker/storage, re-queue the job |
 | Admin never calls `issue_certificate()` | Row exists with `txHash = null` | Verification returns invalid until the on-chain call succeeds |
 | On-chain tx succeeds but `tx-hash` update is missed | Row exists with no tx hash | Call `PATCH /:id/tx-hash`; verification still works via simulation |

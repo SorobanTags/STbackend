@@ -812,11 +812,13 @@ model Notification {
   data      Json?
   read      Boolean          @default(false)
   emailSent Boolean          @default(false)
+  dedupeKey String?          // set when the trigger can repeat (e.g. chain event replay)
   createdAt DateTime         @default(now())
 
   // Relations
   user User @relation(fields: [userId], references: [id])
 
+  @@unique([userId, dedupeKey])
   @@index([userId])
   @@index([read])
   @@map("notifications")

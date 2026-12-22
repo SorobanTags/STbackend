@@ -91,14 +91,26 @@ export class EnrollmentsService {
     // ------------------------------------------------------------------
     let enrollment;
     try {
-      enrollment = await this.prisma.enrollment.create({
-        data: {
-          studentId,
-          courseId,
-          txHash,
-          amountPaid,
-        },
-        include: { course: true, student: true },
+      // The row and the course counters commit together, so a failure between
+      // the two can never leave the stats out of sync (issue #213).
+      enrollment = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.enrollment.create({
+          data: {
+            studentId,
+            courseId,
+            txHash,
+            amountPaid,
+          },
+          include: { course: true, student: true },
+        });
+        await tx.course.update({
+          where: { id: courseId },
+          data: {
+            totalEnrollments: { increment: 1 },
+            totalRevenue:     { increment: amountPaid },
+          },
+        });
+        return created;
       });
     } catch (error) {
       // ------------------------------------------------------------------
@@ -132,15 +144,6 @@ export class EnrollmentsService {
           ),
         );
     }
-
-    // Update course stats
-    await this.prisma.course.update({
-      where: { id: courseId },
-      data: {
-        totalEnrollments: { increment: 1 },
-        totalRevenue:     { increment: amountPaid },
-      },
-    });
 
     // Notify student
     await this.notifications.notifyUser(

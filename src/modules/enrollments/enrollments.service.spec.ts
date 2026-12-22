@@ -142,4 +142,27 @@ describe('EnrollmentsService - Fraud HOLD handling', () => {
     expect(result.data[0].enrollment).toBeNull();
     expect(result.data[0].blockedCourseId).toBe('course-1');
   });
+
+  it('creates the enrollment and updates course stats in one transaction (issue #213)', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(null);
+    mockPrisma.course.findUnique.mockResolvedValue({ id: 'course-1', title: 'Course' });
+    mockPrisma.coursePrerequisite.findMany.mockResolvedValue([]);
+    jest.spyOn(fraudDetection, 'processFraudCheck').mockResolvedValue({
+      action: 'ALLOW', score: 0, riskLevel: FraudRiskLevel.LOW, reasons: [],
+    } as any);
+    const tx = {
+      enrollment: { create: jest.fn().mockResolvedValue({ id: 'e-1', course: { title: 'Course' } }) },
+      course: { update: jest.fn().mockRejectedValue(new Error('db down')) },
+    };
+    mockPrisma.$transaction.mockImplementation((fn: any) => fn(tx));
+
+    await expect(service.create('student-1', 'course-1', 'tx', 50)).rejects.toThrow('db down');
+
+    expect(tx.enrollment.create).toHaveBeenCalledTimes(1);
+    expect(tx.course.update).toHaveBeenCalledWith({
+      where: { id: 'course-1' },
+      data: { totalEnrollments: { increment: 1 }, totalRevenue: { increment: 50 } },
+    });
+    expect(mockNotifications.notifyUser).not.toHaveBeenCalled();
+  });
 });

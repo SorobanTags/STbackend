@@ -5,6 +5,8 @@ import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationType } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
+import { SmsService } from './sms.service';
+import { SmsTemplateKey } from '@prisma/client';
 
 @Injectable()
 export class NotificationsService {
@@ -15,6 +17,7 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly queueService: QueueService,
+    private readonly smsService: SmsService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: this.config.get('SMTP_HOST'),
@@ -40,7 +43,7 @@ export class NotificationsService {
       });
 
       const preferences = await this.getPreferences(userId);
-      const channelState = preferences[type] ?? { email: true, push: true, inApp: true };
+      const channelState = preferences[type] ?? { email: true, push: true, inApp: true, sms: false };
 
       const user = await this.prisma.user.findUnique({ where: { id: userId } });
       let emailJobId: string | undefined;
@@ -62,6 +65,16 @@ export class NotificationsService {
 
       if (channelState.push) {
         await this.sendPushNotification(userId, type, title, message, data);
+      }
+
+      // Issue #194: Send SMS when enabled in preferences and user has phone number
+      if (channelState.sms && user?.phoneNumber && user?.countryCode) {
+        try {
+          await this.sendNotificationSms(user, type, title, message);
+        } catch (error) {
+          this.logger.warn(`Failed to send SMS for user ${userId}:`, error.message);
+          // Don't throw — SMS is optional and shouldn't block other notifications
+        }
       }
 
       return { ...notification, emailJobId };
@@ -202,12 +215,17 @@ export class NotificationsService {
     });
 
     return prefs.reduce((acc, pref) => {
-      acc[pref.type] = { email: pref.email, push: pref.push, inApp: pref.inApp };
+      acc[pref.type] = { 
+        email: pref.email, 
+        push: pref.push, 
+        inApp: pref.inApp,
+        sms: pref.sms ?? false, // Issue #194: Add SMS support
+      };
       return acc;
-    }, {} as Record<string, { email: boolean; push: boolean; inApp: boolean }>);
+    }, {} as Record<string, { email: boolean; push: boolean; inApp: boolean; sms: boolean }>);
   }
 
-  async updatePreference(userId: string, type: NotificationType, preferences: { email?: boolean; push?: boolean; inApp?: boolean }) {
+  async updatePreference(userId: string, type: NotificationType, preferences: { email?: boolean; push?: boolean; inApp?: boolean; sms?: boolean }) {
     this.assertValidNotificationType(type);
 
     await this.ensurePreferenceDefaults(userId);
@@ -218,6 +236,7 @@ export class NotificationsService {
         email: preferences.email ?? true,
         push: preferences.push ?? true,
         inApp: preferences.inApp ?? true,
+        sms: preferences.sms ?? false, // Issue #194: Add SMS support
       },
       create: {
         userId,
@@ -225,6 +244,7 @@ export class NotificationsService {
         email: preferences.email ?? true,
         push: preferences.push ?? true,
         inApp: preferences.inApp ?? true,
+        sms: preferences.sms ?? false, // Issue #194: Add SMS support
       },
     });
 
@@ -500,3 +520,115 @@ export class NotificationsService {
     });
   }
 }
+
+  /**
+   * Issue #194: Sends an SMS notification based on the notification type.
+   * Maps notification types to appropriate SMS templates with context-specific data.
+   */
+  private async sendNotificationSms(
+    user: any, // Prisma User with phoneNumber, countryCode
+    type: NotificationType,
+    title: string,
+    message: string,
+  ): Promise<void> {
+    // Map notification types to SMS templates
+    const templateMapping: Record<NotificationType, { template: SmsTemplateKey; data: Record<string, string | number> } | null> = {
+      ENROLLMENT_CONFIRMED: {
+        template: 'ENROLLMENT_CONFIRMED',
+        data: { name: user.name ?? 'Student', courseTitle: title },
+      },
+      PAYMENT_RECEIVED: {
+        template: 'PAYMENT_RECEIVED',
+        data: { name: user.name ?? 'Student', amount: '(see email)', courseTitle: title },
+      },
+      ACCOUNT_VERIFICATION: {
+        template: 'ACCOUNT_VERIFICATION',
+        data: { name: user.name ?? 'User', code: '(see email)', minutes: '15' },
+      },
+      PASSWORD_RESET: {
+        template: 'PASSWORD_RESET',
+        data: { name: user.name ?? 'User', code: '(see email)', minutes: '30' },
+      },
+      // For other notification types, fall back to generic alert
+      COURSE_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your course "${title}" has been approved!` },
+      },
+      COURSE_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your course requires revision. Check your email for details.` },
+      },
+      COURSE_COMPLETED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Congratulations on completing "${title}"!` },
+      },
+      CERTIFICATE_ISSUED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your certificate for "${title}" is ready to download.` },
+      },
+      CERTIFICATE_REVOKED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Certificate notice: check your email for details.` },
+      },
+      ASSIGNMENT_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment for "${title}" has been approved!` },
+      },
+      ASSIGNMENT_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment requires revision. Please resubmit.` },
+      },
+      ASSIGNMENT_SUBMITTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment for "${title}" has been submitted.` },
+      },
+      NEW_ENROLLMENT: {
+        template: 'GENERIC_ALERT',
+        data: { message: `New student enrolled in your course "${title}"!` },
+      },
+      DISPUTE_FILED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `A dispute has been filed. Check your email for details.` },
+      },
+      DISPUTE_RESOLVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your dispute has been resolved. Check your email.` },
+      },
+      KYC_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your KYC verification has been approved.` },
+      },
+      KYC_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your KYC verification requires attention. Check your email.` },
+      },
+      PAYOUT_PROCESSED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your payout has been processed. Check email for details.` },
+      },
+      PAYOUT_SCHEDULED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your payout has been scheduled. You'll receive funds soon.` },
+      },
+    };
+
+    const mapping = templateMapping[type];
+    if (!mapping) {
+      this.logger.warn(`No SMS template mapping for notification type: ${type}`);
+      return;
+    }
+
+    try {
+      await this.smsService.sendSms({
+        phoneNumber: user.phoneNumber,
+        countryCode: user.countryCode,
+        userId: user.id,
+        templateKey: mapping.template,
+        templateData: mapping.data,
+      });
+      this.logger.debug(`SMS sent to ${user.phoneNumber} for notification type ${type}`);
+    } catch (error) {
+      this.logger.error(`SMS send failed for user ${user.id}:`, error.message);
+      throw error;
+    }
+  }

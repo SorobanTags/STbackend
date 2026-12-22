@@ -57,7 +57,7 @@ export class HttpCacheInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    const ttl = this.reflector.getAllAndOverride<number>(CACHE_TTL_KEY, [
+    const ttlSeconds = this.reflector.getAllAndOverride<number>(CACHE_TTL_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
@@ -91,7 +91,7 @@ export class HttpCacheInterceptor implements NestInterceptor {
         // issue #41: await the write so errors surface through CacheService's
         // internal logger rather than becoming unhandled promise rejections.
         try {
-          await this.cache.set(key, data, ttl);
+          await this.cache.set(key, data, ttlSeconds);
         } catch (err) {
           this.logger.warn(`Cache write failed for "${key}": ${(err as Error).message}`);
         }

@@ -1,7 +1,6 @@
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
-import { Cache } from 'cache-manager';
 import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
@@ -29,8 +28,16 @@ export class CacheService {
   private hits = 0;
   private misses = 0;
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+  constructor(
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly configService: ConfigService,
+  ) {}
 
+  /**
+   * Retrieves a value from the cache by key.
+   * Returns null if the key doesn't exist.
+   * Tracks hit/miss statistics for cache metrics.
+   */
   async get<T>(key: string): Promise<T | null> {
     try {
       const value = await this.redis.get(key);
@@ -41,45 +48,45 @@ export class CacheService {
       this.hits += 1;
       return JSON.parse(value) as T;
     } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
-}
-
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
-
-  constructor(
-    private readonly cache: Cache,
-    private readonly configService: ConfigService,
-  ) {}
-
-  async get<T>(key: string): Promise<T | undefined> {
-    try {
-      const value = await this.cache.get<T>(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return undefined;
-      }
-      this.hits += 1;
-      return value;
-    } catch (error) {
       this.misses += 1;
       this.logger.warn(`Cache read failed for key ${key}: ${(error as Error).message}`);
-      return undefined;
+      return null;
     }
   }
 
-  async set(key: string, value: unknown, ttlMs?: number): Promise<void> {
+  /**
+   * Stores a value in the cache with an optional TTL.
+   * TTL should be provided in seconds.
+   */
+  async set(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
     try {
-      await this.cache.set(key, value, ttlMs);
+      const serialized = JSON.stringify(value);
+      if (ttlSeconds && ttlSeconds > 0) {
+        await this.redis.setex(key, ttlSeconds, serialized);
+      } else {
+        await this.redis.set(key, serialized);
+      }
     } catch (error) {
       this.logger.warn(`Cache write failed for key ${key}: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Builds a cache key from a namespace and optional params.
+   * Used by HttpCacheInterceptor to generate unique keys based on route params,
+   * query params, and user identity.
+   * 
+   * Example: buildKey('courses:list', { page: 1, _uid: 'user-123' })
+   *   => 'courses:list:page=1:_uid=user-123'
+   */
+  buildKey(namespace: string, params?: Record<string, any>): string {
+    if (!params || Object.keys(params).length === 0) {
+      return namespace;
+    }
+    // Sort keys for deterministic key generation
+    const sortedKeys = Object.keys(params).sort();
+    const parts = sortedKeys.map((k) => `${k}=${encodeURIComponent(String(params[k]))}`);
+    return `${namespace}:${parts.join(':')}`;
   }
 
   /**
@@ -108,9 +115,12 @@ export class CacheService {
     }
   }
 
+  /**
+   * Deletes a key from the cache.
+   */
   async del(key: string): Promise<void> {
     try {
-      await this.cache.del(key);
+      await this.redis.del(key);
     } catch (error) {
       this.logger.warn(`Cache delete failed for key ${key}: ${(error as Error).message}`);
     }
@@ -146,6 +156,10 @@ export class CacheService {
     };
   }
 
+  /**
+   * Invalidates all keys under a namespace by pattern matching and deletion.
+   * Uses Redis SCAN to efficiently find and delete matching keys.
+   */
   async invalidateNamespace(
     namespace: string,
     options?: InvalidateNamespaceOptions,
@@ -157,7 +171,7 @@ export class CacheService {
 
     try {
       do {
-        const [nextCursor, keys] = await this.cache.store.scan(
+        const [nextCursor, keys] = await this.redis.scan(
           cursor,
           'MATCH',
           pattern,
@@ -170,7 +184,7 @@ export class CacheService {
           const remaining = maxKeys - deleted;
           const batch = keys.slice(0, remaining);
           if (batch.length > 0) {
-            await this.cache.store.del(...batch);
+            await this.redis.del(...batch);
             deleted += batch.length;
           }
         }
@@ -192,7 +206,6 @@ export class CacheService {
     }
 
     return deleted;
-  }
   }
 
   /**

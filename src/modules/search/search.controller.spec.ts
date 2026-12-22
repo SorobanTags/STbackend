@@ -2,9 +2,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SearchController } from './search.controller';
 import { SearchService } from './search.service';
+import { ContentSearchService } from './content-search.service';
 
 describe('SearchController', () => {
   let controller: SearchController;
+  const mockContentSearch = { search: jest.fn() };
   const mockSearchService = {
     search: jest.fn(),
     getIndexFreshness: jest.fn(),
@@ -14,7 +16,10 @@ describe('SearchController', () => {
     jest.clearAllMocks();
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [SearchController],
-      providers: [{ provide: SearchService, useValue: mockSearchService }],
+      providers: [
+        { provide: SearchService, useValue: mockSearchService },
+        { provide: ContentSearchService, useValue: mockContentSearch },
+      ],
     }).compile();
 
     controller = moduleRef.get(SearchController);
@@ -91,6 +96,16 @@ describe('SearchController', () => {
       for (const method of ['search', 'searchPost', 'getFreshness'] as const) {
         expect(Reflect.getMetadata(GUARDS_METADATA, SearchController.prototype[method])).toBeUndefined();
       }
+    });
+  });
+
+  describe('searchContent (#206)', () => {
+    it('maps the query to ContentSearchService.search', () => {
+      mockContentSearch.search.mockReturnValue({ hits: [] });
+      controller.searchContent({ q: 'seam', type: ['lesson'], courseId: 'c1', page: 2, limit: 5 });
+      expect(mockContentSearch.search).toHaveBeenCalledWith({
+        q: 'seam', types: ['lesson'], courseId: 'c1', page: 2, limit: 5,
+      });
     });
   });
 });

@@ -11,11 +11,33 @@ import {
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { SearchService } from './search.service';
 import { SearchQueryDto } from './dto/search-query.dto';
+import { ContentSearchService } from './content-search.service';
+import { ContentSearchQueryDto } from './dto/content-search-query.dto';
 
 @ApiTags('search')
 @Controller('search')
 export class SearchController {
-  constructor(private readonly searchService: SearchService) {}
+  constructor(
+    private readonly searchService: SearchService,
+    private readonly contentSearch: ContentSearchService,
+  ) {}
+
+  @Get('content')
+  @ApiOperation({
+    summary: 'Full-text search inside published courses: lessons and Q&A',
+    description:
+      'PostgreSQL full-text search, ranked by relevance (titles weigh most). Snippets mark hits with <mark>. ' +
+      'Paid lesson bodies are searched but never quoted in snippets.',
+  })
+  searchContent(@Query() dto: ContentSearchQueryDto) {
+    return this.contentSearch.search({
+      q: dto.q,
+      types: dto.type,
+      courseId: dto.courseId,
+      page: dto.page,
+      limit: dto.limit,
+    });
+  }
 
   @Get()
   @ApiOperation({

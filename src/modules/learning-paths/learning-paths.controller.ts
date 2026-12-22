@@ -84,10 +84,18 @@ export class LearningPathsController {
 
   @Get(':id')
   @Roles(UserRole.ADMIN, UserRole.INSTRUCTOR, UserRole.STUDENT)
-  @ApiOperation({ summary: 'Get learning path detail with its ordered courses' })
+  @ApiOperation({
+    summary: 'Get learning path detail with its ordered courses',
+    description:
+      'Non-admin callers can only fetch PUBLISHED paths (or drafts they created); ' +
+      'DRAFT and ARCHIVED paths are hidden from students and instructors.',
+  })
   @ApiParam({ name: 'id', description: 'Learning path UUID' })
-  findOne(@Param('id') id: string) {
-    return this.pathsService.findOne(id);
+  findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.pathsService.findOne(id, user);
   }
 
   // ----------------------------------------------------------
@@ -160,6 +168,32 @@ export class LearningPathsController {
   @ApiParam({ name: 'id', description: 'Learning path UUID' })
   unpublish(@Param('id') id: string) {
     return this.pathsService.unpublish(id);
+  }
+
+  @Post(':id/archive')
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Archive a learning path',
+    description:
+      'Retires a DRAFT or PUBLISHED path from all student listings. Archived paths ' +
+      'cannot be edited or published until restored.',
+  })
+  @ApiParam({ name: 'id', description: 'Learning path UUID' })
+  archive(@Param('id') id: string) {
+    return this.pathsService.archive(id);
+  }
+
+  @Post(':id/restore')
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore an archived learning path',
+    description: 'Moves an ARCHIVED path back to DRAFT so it can be edited and republished.',
+  })
+  @ApiParam({ name: 'id', description: 'Learning path UUID' })
+  restore(@Param('id') id: string) {
+    return this.pathsService.restore(id);
   }
 
   // ----------------------------------------------------------

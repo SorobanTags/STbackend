@@ -16,6 +16,8 @@ describe('LearningPathsController', () => {
     replaceCourses: jest.fn(),
     publish: jest.fn(),
     unpublish: jest.fn(),
+    archive: jest.fn(),
+    restore: jest.fn(),
     getPathProgress: jest.fn(),
   };
 
@@ -49,8 +51,9 @@ describe('LearningPathsController', () => {
     });
 
     it('findOne', () => {
-      controller.findOne('p1');
-      expect(service.findOne).toHaveBeenCalledWith('p1');
+      const user = { id: 'u1', role: UserRole.STUDENT };
+      controller.findOne('p1', user);
+      expect(service.findOne).toHaveBeenCalledWith('p1', user);
     });
 
     it('update', () => {
@@ -69,11 +72,15 @@ describe('LearningPathsController', () => {
       expect(service.replaceCourses).toHaveBeenCalledWith('p1', ['c1', 'c2']);
     });
 
-    it('publish / unpublish', () => {
+    it('publish / unpublish / archive / restore', () => {
       controller.publish('p1');
       controller.unpublish('p1');
+      controller.archive('p1');
+      controller.restore('p1');
       expect(service.publish).toHaveBeenCalledWith('p1');
       expect(service.unpublish).toHaveBeenCalledWith('p1');
+      expect(service.archive).toHaveBeenCalledWith('p1');
+      expect(service.restore).toHaveBeenCalledWith('p1');
     });
 
     it('getProgress', () => {
@@ -100,6 +107,8 @@ describe('LearningPathsController', () => {
       'replaceCourses',
       'publish',
       'unpublish',
+      'archive',
+      'restore',
     ] as const)('%s is restricted to ADMIN', (method) => {
       expect(rolesOf(method)).toEqual([UserRole.ADMIN]);
     });

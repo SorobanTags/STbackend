@@ -347,6 +347,9 @@ describe('ReferralsService', () => {
           referralReward: {
             create: jest.fn().mockResolvedValue({}),
           },
+          referralCode: {
+            update: jest.fn().mockResolvedValue({}),
+          },
         }),
       );
 

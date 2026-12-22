@@ -89,7 +89,7 @@ export class UsersService {
    * @param ipAddress - IP address of the admin (for audit log)
    * @returns Updated user
    */
-  async banUser(userId: string, adminId: string, reason: string, ipAddress?: string) {
+  async banUser(userId: string, adminId: string, reason = '', ipAddress?: string) {
     // Verify user exists and is not already banned
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {

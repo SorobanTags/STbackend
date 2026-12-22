@@ -56,11 +56,17 @@ export class SmsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {
-    const africastalkingClient = africastalking({
-      apiKey: this.config.get('AFRICASTALKING_API_KEY'),
-      username: this.config.get('AFRICASTALKING_USERNAME', 'sandbox'),
-    });
-    this.gateway = africastalkingClient.SMS;
+    const apiKey = this.config.get('AFRICASTALKING_API_KEY');
+    if (apiKey) {
+      const africastalkingClient = africastalking({
+        apiKey,
+        username: this.config.get('AFRICASTALKING_USERNAME', 'sandbox'),
+      });
+      this.gateway = africastalkingClient.SMS;
+    } else {
+      this.logger.warn('AFRICASTALKING_API_KEY is not configured; SMS delivery is disabled');
+      this.gateway = null;
+    }
   }
 
   /** Validates and normalizes a phone number against country-specific formats, returning it in E.164 form. */
@@ -103,6 +109,10 @@ export class SmsService {
   }
 
   async sendSms(params: SendSmsParams) {
+    if (!this.gateway) {
+      throw new BadRequestException('SMS gateway is not configured');
+    }
+
     const normalizedPhone = this.validatePhoneNumber(params.phoneNumber, params.countryCode);
     const message = params.templateKey
       ? this.renderTemplate(params.templateKey, params.templateData)

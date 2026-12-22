@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { LearningPathStatus } from '@prisma/client';
+import { LearningPathStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreatePathDto } from './dto/create-path.dto';
 import { UpdatePathDto } from './dto/update-path.dto';
@@ -612,6 +612,117 @@ describe('LearningPathsService', () => {
       await expect(service.getPathProgress('path-1', 'student-1')).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('ignores prerequisites that are not part of the learning path', async () => {
+      paths = [
+        path({
+          status: LearningPathStatus.PUBLISHED,
+          courses: [pathCourse('c1', 0), pathCourse('c2', 1)],
+        }),
+      ];
+      prerequisites = [
+        { courseId: 'c1', prerequisiteId: 'external-prereq' },
+        { courseId: 'c2', prerequisiteId: 'c1' },
+      ];
+
+      const result = await service.getPathProgress('path-1', 'student-1');
+
+      expect(result.courses[0].missingPrerequisiteIds).toEqual([]);
+      expect(result.courses[1].missingPrerequisiteIds).toEqual(['c1']);
+    });
+  });
+
+  describe('findOne() visibility', () => {
+    it('hides draft paths from students', async () => {
+      paths = [path({ status: LearningPathStatus.DRAFT })];
+
+      await expect(
+        service.findOne('path-1', { id: 'student-1', role: UserRole.STUDENT }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('allows admins to read draft paths', async () => {
+      paths = [path({ status: LearningPathStatus.DRAFT })];
+
+      await expect(
+        service.findOne('path-1', { id: 'admin-1', role: UserRole.ADMIN }),
+      ).resolves.toMatchObject({ id: 'path-1' });
+    });
+
+    it('allows the creator to read their own draft path', async () => {
+      paths = [path({ status: LearningPathStatus.DRAFT, createdById: 'creator-1' })];
+
+      await expect(
+        service.findOne('path-1', { id: 'creator-1', role: UserRole.INSTRUCTOR }),
+      ).resolves.toMatchObject({ id: 'path-1' });
+    });
+  });
+
+  describe('archive() / restore()', () => {
+    it('archives a published path and clears publishedAt', async () => {
+      paths = [
+        path({
+          status: LearningPathStatus.PUBLISHED,
+          publishedAt: new Date('2026-01-01'),
+          courses: [pathCourse('c1', 0), pathCourse('c2', 1)],
+        }),
+      ];
+
+      const result = await service.archive('path-1');
+
+      expect(mockPrisma.learningPath.update).toHaveBeenCalledWith({
+        where: { id: 'path-1' },
+        data: { status: LearningPathStatus.ARCHIVED, publishedAt: null },
+      });
+      expect(result.status).toBe(LearningPathStatus.ARCHIVED);
+    });
+
+    it('rejects archiving an already archived path', async () => {
+      paths = [path({ status: LearningPathStatus.ARCHIVED })];
+
+      await expect(service.archive('path-1')).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.learningPath.update).not.toHaveBeenCalled();
+    });
+
+    it('restores an archived path back to draft', async () => {
+      paths = [path({ status: LearningPathStatus.ARCHIVED })];
+
+      const result = await service.restore('path-1');
+
+      expect(mockPrisma.learningPath.update).toHaveBeenCalledWith({
+        where: { id: 'path-1' },
+        data: { status: LearningPathStatus.DRAFT },
+      });
+      expect(result.status).toBe(LearningPathStatus.DRAFT);
+    });
+
+    it('rejects restoring a path that is not archived', async () => {
+      paths = [path({ status: LearningPathStatus.DRAFT })];
+
+      await expect(service.restore('path-1')).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.learningPath.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses to update an archived path', async () => {
+      paths = [path({ status: LearningPathStatus.ARCHIVED })];
+
+      await expect(
+        service.update('path-1', Object.assign(new UpdatePathDto(), { title: 'New title' })),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.learningPath.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses to publish an archived path', async () => {
+      paths = [
+        path({
+          status: LearningPathStatus.ARCHIVED,
+          courses: [pathCourse('c1', 0), pathCourse('c2', 1)],
+        }),
+      ];
+
+      await expect(service.publish('path-1')).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.learningPath.update).not.toHaveBeenCalled();
     });
   });
 });

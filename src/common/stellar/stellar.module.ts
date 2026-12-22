@@ -1,8 +1,10 @@
 import { Global, Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { StellarService } from './stellar.service';
 
 @Global()
 @Module({
+  imports: [ConfigModule],
   providers: [StellarService],
   exports: [StellarService],
 })

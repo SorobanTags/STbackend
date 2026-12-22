@@ -25,6 +25,7 @@ const TERMINAL_REPORT_STATUSES: ReportStatus[] = [
 export interface AutoUnpublishResult {
   attempted: boolean;
   applied: boolean;
+  error?: string;
 }
 
 @Injectable()
@@ -77,6 +78,8 @@ export class ModerationService {
     const pendingCount = reporters.length;
     let autoActionTaken = false;
     let autoActionFailed = false;
+    let autoActionAttempted = false;
+    let autoActionError: string | undefined;
 
     if (pendingCount >= AUTO_UNPUBLISH_THRESHOLD) {
       const result = await this.autoUnpublishTarget(
@@ -84,10 +87,19 @@ export class ModerationService {
         dto.targetId,
       );
       autoActionTaken = result.applied;
+      autoActionAttempted = result.attempted;
       autoActionFailed = result.attempted && !result.applied;
+      autoActionError = result.error;
     }
 
-    return { report, pendingCount, autoActionTaken, autoActionFailed };
+    return {
+      report,
+      pendingCount,
+      autoActionTaken,
+      autoActionAttempted,
+      autoActionFailed,
+      ...(autoActionError ? { autoActionError } : {}),
+    };
   }
 
   async resolveFlag(flagId: string, adminId: string, dto: ResolveFlagDto) {
@@ -151,7 +163,11 @@ export class ModerationService {
             err instanceof Error ? err.message : String(err)
           }`,
         );
-        return { attempted: true, applied: false };
+        return {
+          attempted: true,
+          applied: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
     }
 
@@ -167,7 +183,7 @@ export class ModerationService {
       try {
         await this.prisma.discussionComment.update({
           where: { id: targetId },
-          data: { isHidden: true },
+          data: { hidden: true },
         });
 
         return { attempted: true, applied: true };
@@ -177,10 +193,53 @@ export class ModerationService {
             err instanceof Error ? err.message : String(err)
           }`,
         );
-        return { attempted: true, applied: false };
+        return {
+          attempted: true,
+          applied: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
       }
     }
 
     return { attempted: false, applied: false };
+  }
+
+  async getDashboardListing(query: {
+    status?: ReportStatus;
+    targetType?: ReportTargetType;
+    category?: ReportCategory;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = query.page && query.page > 0 ? query.page : 1;
+    const limit = query.limit && query.limit > 0 ? query.limit : 10;
+    const skip = (page - 1) * limit;
+
+    const where: any = {};
+    if (query.status) where.status = query.status;
+    if (query.targetType) where.targetType = query.targetType;
+    if (query.category) where.category = query.category;
+
+    const [reports, total] = await Promise.all([
+      this.prisma.abuseReport.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          reporter: { select: { id: true, name: true, email: true } },
+          resolvedBy: { select: { id: true, name: true, email: true } },
+        },
+      }),
+      this.prisma.abuseReport.count({ where }),
+    ]);
+
+    return {
+      data: reports,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 }

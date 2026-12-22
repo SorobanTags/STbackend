@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { EnvironmentVariables } from './env.validation';
@@ -20,13 +21,13 @@ const validEnv: Record<string, unknown> = {
   JWT_REFRESH_SECRET: 'b'.repeat(32),
   JWT_REFRESH_EXPIRES_IN: '7d',
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
-  REDIS_URL: 'redis://localhost:6379',
+  REDIS_URL: 'http://redis.example.com:6379',
   REDIS_HOST: 'localhost',
   REDIS_PORT: '6379',
   REDIS_PASSWORD: 'secret',
-  MEILISEARCH_HOST: 'http://localhost:7700',
+  MEILISEARCH_HOST: 'http://meilisearch.example.com:7700',
   MEILISEARCH_API_KEY: 'masterKey',
-  S3_ENDPOINT: 'http://localhost:9000',
+  S3_ENDPOINT: 'https://s3.example.com',
   S3_REGION: 'us-east-1',
   S3_BUCKET: 'bucket',
   S3_ACCESS_KEY_ID: 'access',
@@ -35,7 +36,13 @@ const validEnv: Record<string, unknown> = {
   SMTP_PORT: '587',
   SMTP_USER: 'user',
   SMTP_PASSWORD: 'pass',
-  SMTP_FROM: 'no-reply@example.com',
+  SMTP_PASS: 'pass',
+  EMAIL_FROM: 'no-reply@example.com',
+  STELLAR_RPC_URL: 'https://rpc.example.com',
+  STELLAR_HORIZON_URL: 'https://horizon.example.com',
+  ADMIN_STELLAR_ADDRESS: `G${'A'.repeat(55)}`,
+  TREASURY_STELLAR_ADDRESS: `G${'A'.repeat(55)}`,
+  CAPTCHA_SECRET_KEY: 'captcha-secret',
 };
 
 describe('EnvironmentVariables', () => {

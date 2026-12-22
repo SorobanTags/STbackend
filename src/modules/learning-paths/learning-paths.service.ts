@@ -6,7 +6,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { LearningPathStatus, Prisma } from '@prisma/client';
+import { LearningPathStatus, Prisma, UserRole } from '@prisma/client';
 import { CreatePathDto } from './dto/create-path.dto';
 import { UpdatePathDto } from './dto/update-path.dto';
 
@@ -198,8 +198,20 @@ export class LearningPathsService {
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
-  async findOne(id: string) {
-    return this.findPathOrThrow(id);
+  async findOne(
+    id: string,
+    requester?: { id: string; role: UserRole },
+  ) {
+    const path = await this.findPathOrThrow(id);
+    if (
+      requester &&
+      requester.role !== UserRole.ADMIN &&
+      path.status !== LearningPathStatus.PUBLISHED &&
+      path.createdById !== requester.id
+    ) {
+      throw new NotFoundException(`Learning path ${id} not found`);
+    }
+    return path;
   }
 
   // ----------------------------------------------------------
@@ -208,6 +220,9 @@ export class LearningPathsService {
 
   async update(id: string, dto: UpdatePathDto) {
     const path = await this.findPathOrThrow(id);
+    if (path.status === LearningPathStatus.ARCHIVED) {
+      throw new BadRequestException('Cannot modify an ARCHIVED learning path');
+    }
 
     let slug = path.slug;
     if (dto.title && dto.title.trim() !== path.title) {
@@ -267,6 +282,9 @@ export class LearningPathsService {
 
   async publish(id: string) {
     const path = await this.findPathOrThrow(id);
+    if (path.status === LearningPathStatus.ARCHIVED) {
+      throw new BadRequestException('Cannot publish an ARCHIVED learning path');
+    }
     if (path.status === LearningPathStatus.PUBLISHED) {
       throw new BadRequestException('Learning path is already published');
     }
@@ -303,6 +321,36 @@ export class LearningPathsService {
   // ----------------------------------------------------------
   // DELETE / ARCHIVE
   // ----------------------------------------------------------
+
+  async archive(id: string) {
+    const path = await this.findPathOrThrow(id);
+    if (path.status === LearningPathStatus.ARCHIVED) {
+      throw new BadRequestException('Learning path is already archived');
+    }
+
+    const archived = await this.prisma.learningPath.update({
+      where: { id },
+      data: { status: LearningPathStatus.ARCHIVED, publishedAt: null },
+    });
+
+    this.logger.log(`Learning path archived: ${id}`);
+    return archived;
+  }
+
+  async restore(id: string) {
+    const path = await this.findPathOrThrow(id);
+    if (path.status !== LearningPathStatus.ARCHIVED) {
+      throw new BadRequestException('Only ARCHIVED paths can be restored');
+    }
+
+    const restored = await this.prisma.learningPath.update({
+      where: { id },
+      data: { status: LearningPathStatus.DRAFT },
+    });
+
+    this.logger.log(`Learning path restored: ${id}`);
+    return restored;
+  }
 
   async remove(id: string) {
     const path = await this.findPathOrThrow(id);
@@ -346,7 +394,10 @@ export class LearningPathsService {
         },
       }),
       this.prisma.coursePrerequisite.findMany({
-        where: { courseId: { in: courseIds } },
+        where: {
+          courseId: { in: courseIds },
+          prerequisiteId: { in: courseIds },
+        },
         select: { courseId: true, prerequisiteId: true },
       }),
     ]);

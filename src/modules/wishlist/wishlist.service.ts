@@ -1,11 +1,30 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../prisma/prisma.service';
-import { CreateWishlistItemDto } from './dto/create-wishlist-item.dto';
-import { UpdateWishlistItemDto } from './dto/update-wishlist-item.dto';
+import { PrismaService } from '../../common/prisma/prisma.service';
 
 @Injectable()
 export class WishlistService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async add(studentId: string, courseId: string) {
+    const course = await this.prisma.course.findFirst({
+      where: { id: courseId, status: 'ACTIVE' },
+    });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+
+    const existing = await this.prisma.wishlistItem.findUnique({
+      where: { studentId_courseId: { studentId, courseId } },
+    });
+    if (existing) {
+      return { alreadySaved: true };
+    }
+
+    const item = await this.prisma.wishlistItem.create({
+      data: { studentId, courseId },
+    });
+    return { ...item, alreadySaved: false };
+  }
 
   async findAll(studentId: string, page = 1, limit = 20) {
     const safePage = Math.max(1, Math.floor(page) || 1);
@@ -18,6 +37,7 @@ export class WishlistService {
         skip: (safePage - 1) * safeLimit,
         take: safeLimit,
         orderBy: { createdAt: 'desc' },
+        include: { course: true },
       }),
       this.prisma.wishlistItem.count({ where }),
     ]);
@@ -25,40 +45,20 @@ export class WishlistService {
     return {
       data: items,
       meta: {
+        total,
         page: safePage,
         limit: safeLimit,
-        total,
-        totalPages: Math.ceil(total / safeLimit),
       },
     };
   }
 
-  async findOne(studentId: string, id: string) {
-    const item = await this.prisma.wishlistItem.findFirst({
-      where: { id, studentId },
+  async remove(studentId: string, courseId: string) {
+    const item = await this.prisma.wishlistItem.findUnique({
+      where: { studentId_courseId: { studentId, courseId } },
     });
     if (!item) {
       throw new NotFoundException('Wishlist item not found');
     }
-    return item;
-  }
-
-  async create(studentId: string, dto: CreateWishlistItemDto) {
-    return this.prisma.wishlistItem.create({
-      data: { ...dto, studentId },
-    });
-  }
-
-  async update(studentId: string, id: string, dto: UpdateWishlistItemDto) {
-    await this.findOne(studentId, id);
-    return this.prisma.wishlistItem.update({
-      where: { id },
-      data: dto,
-    });
-  }
-
-  async remove(studentId: string, id: string) {
-    await this.findOne(studentId, id);
-    return this.prisma.wishlistItem.delete({ where: { id } });
+    return this.prisma.wishlistItem.delete({ where: { id: item.id } });
   }
 }

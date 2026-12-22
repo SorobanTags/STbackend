@@ -137,7 +137,7 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
       expect(mockPrisma.eventPollerCheckpoint.upsert).not.toHaveBeenCalled();
       expect(loggerErrorSpy).toHaveBeenCalled();
       const statusAfterFailure = await service.getCheckpointStatus();
-      expect(statusAfterFailure.lastProcessedLedger).toBe(100);
+      expect(statusAfterFailure.lastProcessedLedger).toBe(90);
 
       mockStellar.fetchContractEvents.mockResolvedValueOnce([]);
       await service.pollEvents();

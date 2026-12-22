@@ -1,6 +1,6 @@
 import {
   Injectable, NotFoundException, ConflictException, Logger, HttpException,
-  ForbiddenException, Inject, forwardRef,
+  ForbiddenException, Inject, forwardRef, Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -9,6 +9,7 @@ import { ReferralsService } from '../referrals/referrals.service';
 import { EnrollmentStatus, NotificationType, Prisma } from '@prisma/client';
 import { FraudDetectionService } from './fraud-detection.service';
 import { DripScheduleService } from '../lessons/drip-schedule.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @Injectable()
 export class EnrollmentsService {
@@ -22,6 +23,7 @@ export class EnrollmentsService {
     private readonly referrals: ReferralsService,
     @Inject(forwardRef(() => DripScheduleService))
     private readonly dripSchedule: DripScheduleService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
   /**
@@ -141,6 +143,8 @@ export class EnrollmentsService {
         totalRevenue:     { increment: amountPaid },
       },
     });
+
+    this.realtime?.emitEnrollmentCreated(courseId, enrollment);
 
     // Notify student
     await this.notifications.notifyUser(

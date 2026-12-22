@@ -188,7 +188,7 @@ describe("BackupsService", () => {
           callCount += 1;
           const tx = {
             courseBackup: {
-              findFirst: jest.fn().mockResolvedValue({ version: callCount }),
+              findFirst: jest.fn().mockResolvedValue({ version: 1 }),
               create: jest.fn().mockImplementation(({ data }) => {
                 if (callCount === 1) throw p2002;
                 return Promise.resolve({ id: `backup-${data.version}`, ...data });
@@ -273,14 +273,14 @@ describe("BackupsService", () => {
 
     it("should proceed without access check when no user is provided (automatic path)", async () => {
       mockPrisma.course.findUnique.mockResolvedValue(sampleCourse);
-      mockPrisma.courseBackup.findFirst.mockResolvedValue(null);
-      mockPrisma.courseBackup.create.mockImplementation(({ data }) =>
+      mockTx.courseBackup.findFirst.mockResolvedValue(null);
+      mockTx.courseBackup.create.mockImplementation(({ data }) =>
         Promise.resolve({ id: "backup-auto", ...data }),
       );
 
       const result = await service.exportCourseBackup("course-123");
       expect(result).toBeDefined();
-      expect(mockPrisma.courseBackup.create).toHaveBeenCalled();
+      expect(mockTx.courseBackup.create).toHaveBeenCalled();
     });
   });
 

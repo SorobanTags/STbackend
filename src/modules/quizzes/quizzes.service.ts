@@ -104,8 +104,11 @@ export class QuizzesService {
   async createQuestion(
     lessonId: string,
     dto: CreateQuestionDto,
-    user: OwnershipUser,
+    userOrId: OwnershipUser | string,
+    role?: string,
   ) {
+    const user: OwnershipUser =
+      typeof userOrId === 'string' ? { id: userOrId, role } : userOrId;
     await this.verifyLessonOwnership(lessonId, user);
     this.validateQuestionData(dto.type, dto.options, dto.correctAnswer);
 

@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { OtpService, TooManyRequestsException } from './otp.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
-import { SmsService } from '../../common/sms/sms.service';
+import { SmsService } from '../notifications/sms.service';
 
 describe('OtpService', () => {
   let service: OtpService;
@@ -41,24 +41,21 @@ describe('OtpService', () => {
   const mockSmsService = {
     sendSms: jest.fn(),
   };
-  };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
+    mockCacheService.increment.mockReset();
+    mockCacheService.get.mockReset();
+    mockCacheService.set.mockReset();
+    mockCacheService.del.mockReset();
+    mockSmsService.sendSms.mockReset();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OtpService,
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: ConfigService, useValue: mockConfigService },
-  const mockCacheService = {
-    get: jest.fn(),
-    set: jest.fn(),
-    del: jest.fn(),
-    increment: jest.fn(),
-  };
-
-  const mockSmsService = {
-    sendSms: jest.fn(),
-  };
+        { provide: CacheService, useValue: mockCacheService },
+        { provide: SmsService, useValue: mockSmsService },
       ],
     }).compile();
 
@@ -125,8 +122,8 @@ describe('OtpService', () => {
       );
     });
 
-    it('should throw TooManyRequestsException when cache reports a count of 3', async () => {
-      mockCacheService.increment.mockResolvedValue(3);
+    it('should throw TooManyRequestsException when cache reports a count of 4', async () => {
+      mockCacheService.increment.mockResolvedValue(4);
       mockPrismaService.phoneOtp.updateMany.mockResolvedValue({ count: 0 });
       mockPrismaService.phoneOtp.create.mockResolvedValue({} as any);
 

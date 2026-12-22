@@ -1,8 +1,52 @@
 import { CallHandler, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, lastValueFrom, of } from 'rxjs';
 import { CacheService } from './cache.service';
 import { HttpCacheInterceptor } from './cache.interceptor';
+import {
+  CACHE_NAMESPACE_KEY,
+  CACHE_TTL_KEY,
+  CACHE_PUBLIC_KEY,
+  CACHE_INVALIDATE_KEY,
+} from './cache.decorator';
+
+function makeReflector(metadata: Record<string, unknown>): Reflector {
+  return {
+    getAllAndOverride: (key: string) => metadata[key],
+  } as unknown as Reflector;
+}
+
+function makeContext(options: {
+  user?: { id: string };
+  method?: string;
+  metadata?: Record<string, unknown>;
+} = {}): [ExecutionContext, Record<string, string>] {
+  const headers: Record<string, string> = {};
+  const request = {
+    method: options.method ?? 'GET',
+    params: {},
+    query: {},
+    user: options.user,
+  };
+  const response = {
+    setHeader: (name: string, value: string) => {
+      headers[name] = value;
+    },
+  };
+  const ctx = {
+    getHandler: () => ({}),
+    getClass: () => ({}),
+    switchToHttp: () => ({
+      getRequest: () => request,
+      getResponse: () => response,
+    }),
+  } as unknown as ExecutionContext;
+  return [ctx, headers];
+}
+
+function makeHandler(value: unknown): CallHandler {
+  return { handle: () => of(value) };
+}
 
 describe('HttpCacheInterceptor', () => {
   const key = 'cache:courses:courseId=1&page=2';
@@ -19,22 +63,6 @@ describe('HttpCacheInterceptor', () => {
       getRequest: () => request,
       getResponse: () => response,
     }),
-  } as unknown as ExecutionContext;
-  const cache = {
-    buildKey: jest.fn().mockReturnValue(key),
-    get: jest.fn(),
-    set: jest.fn(),
-  } as unknown as CacheService;
-  const reflector = {
-    getAllAndOverride: jest.fn(),
-  } as unknown as Reflector;
-  let interceptor: HttpCacheInterceptor;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    interceptor = new HttpCacheInterceptor(cache, reflector);
-    (reflector.getAllAndOverride as jest.Mock)
-      .mockReturnValueOnce('cou
   } as unknown as ExecutionContext;
   const cache = {
     buildKey: jest.fn().mockReturnValue(key),
@@ -224,7 +252,5 @@ describe('HttpCacheInterceptor — cache write error handling (Issue #41)', () =
     await lastValueFrom(obs);
 
     expect(invalidate).toHaveBeenCalledWith('courses');
-  });
-});
   });
 });

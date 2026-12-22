@@ -46,7 +46,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
                 }
 
                 // Throttled: at most one write per window per session, kept off the request path.
-                if (now.getTime() - session.lastActiveAt.getTime() > SESSION_ACTIVITY_THROTTLE_MS) {
+                if (!session.lastActiveAt || now.getTime() - session.lastActiveAt.getTime() > SESSION_ACTIVITY_THROTTLE_MS) {
                     this.prisma.session
                         .update({ where: { jti: user.jti }, data: { lastActiveAt: now } })
                         .catch((error: unknown) =>

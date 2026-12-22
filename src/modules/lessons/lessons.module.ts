@@ -4,9 +4,11 @@ import { LessonsService } from './lessons.service';
 import { DripScheduleService } from './drip-schedule.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EnrollmentsModule } from '../enrollments/enrollments.module';
+import { PrismaModule } from '../../common/prisma/prisma.module';
 
 @Module({
   imports: [
+    PrismaModule,
     NotificationsModule,
     forwardRef(() => EnrollmentsModule),
   ],

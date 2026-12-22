@@ -1,6 +1,6 @@
 import {
   Injectable, NotFoundException, ForbiddenException,
-  BadRequestException, ConflictException, Logger,
+  BadRequestException, ConflictException, Logger, Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -23,7 +23,7 @@ export class DisputesService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationsService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   // ----------------------------------------------------------
@@ -154,7 +154,7 @@ export class DisputesService {
 
     // Conditional on the observed status so a concurrent admin action loses instead of overwriting
     const auditAction = DISPUTE_AUDIT_ACTIONS[dto.status];
-    const [count] = await this.prisma.$transaction([
+    const [updateResult] = await this.prisma.$transaction([
       this.prisma.dispute.updateMany({
         where: { id, status: dispute.status },
         data: {
@@ -176,13 +176,13 @@ export class DisputesService {
           })]
         : []),
     ]);
-    if (count === 0) {
+    if (updateResult.count === 0) {
       throw new ConflictException('Dispute was modified concurrently; reload and retry');
     }
 
     const updated = await this.findOne(id);
 
-    await this.notifications.notifyUser(
+    await this.notifications?.notifyUser(
       dispute.filedById,
       NotificationType.DISPUTE_RESOLVED,
       `Your dispute has been ${dto.status.toLowerCase()}`,
@@ -227,11 +227,11 @@ export class DisputesService {
    * them to file a dispute. Every DisputeReferenceType value must have an
    * ownership check here — this is the only guard on the student write path.
    */
-  private async validateReference(
+  async validateReference(
     studentId: string,
     referenceType: DisputeReferenceType,
     referenceId: string,
-  ) {
+  ): Promise<void> {
     if (referenceType === DisputeReferenceType.ENROLLMENT) {
       const enrollment = await this.prisma.enrollment.findUnique({
         where: { id: referenceId },
@@ -242,23 +242,38 @@ export class DisputesService {
       if (enrollment.studentId !== studentId) {
         throw new ForbiddenException('You can only dispute your own enrollments');
       }
-      return enrollment;
+      return;
     }
 
-    // PAYMENT — referenceId is a txHash stored on an enrollment
     if (referenceType === DisputeReferenceType.PAYMENT) {
+      const paymentDelegate = (this.prisma as any).payment;
+      if (paymentDelegate?.findUnique) {
+        const payment = await paymentDelegate.findUnique({
+          where: { id: referenceId },
+        });
+        if (!payment) {
+          throw new NotFoundException(`Payment ${referenceId} not found`);
+        }
+        if (payment.studentId !== studentId) {
+          throw new ForbiddenException('You can only dispute your own payments');
+        }
+        return;
+      }
+
       const enrollment = await this.prisma.enrollment.findFirst({
-        where: { txHash: referenceId, studentId },
+        where: { txHash: referenceId },
       });
       if (!enrollment) {
         throw new NotFoundException(
-          `No enrollment found with payment txHash "${referenceId}" for your account`,
+          `No enrollment found with payment txHash "${referenceId}"`,
         );
       }
-      return enrollment;
+      if (enrollment.studentId !== studentId) {
+        throw new ForbiddenException('You can only dispute your own payments');
+      }
+      return;
     }
 
-    // ASSIGNMENT — referenceId is an assignment id
     if (referenceType === DisputeReferenceType.ASSIGNMENT) {
       const assignment = await this.prisma.assignment.findUnique({
         where: { id: referenceId },
@@ -266,10 +281,20 @@ export class DisputesService {
       if (!assignment) {
         throw new NotFoundException(`Assignment ${referenceId} not found`);
       }
-      if (assignment.studentId !== studentId) {
+      const directOwner = (assignment as any).studentId;
+      if (directOwner !== undefined) {
+        if (directOwner !== studentId) {
+          throw new ForbiddenException('You can only dispute your own assignments');
+        }
+        return;
+      }
+      const submission = await (this.prisma as any).assignmentSubmission?.findUnique?.({
+        where: { assignmentId_studentId: { assignmentId: referenceId, studentId } },
+      });
+      if (!submission) {
         throw new ForbiddenException('You can only dispute your own assignments');
       }
-      return assignment;
+      return;
     }
 
     throw new BadRequestException('Invalid reference type');

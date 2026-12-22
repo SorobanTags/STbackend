@@ -113,6 +113,7 @@ enum DisputeStatus {
 enum DisputeReferenceType {
   ENROLLMENT
   PAYMENT
+  ASSIGNMENT
 }
 
 enum KycStatus {
@@ -1540,6 +1541,8 @@ enum AuditAction {
   TAG_UPDATED
   TAG_DELETED
   TAG_MERGED
+  TAG_ATTACHED
+  TAG_DETACHED
 
   // Generic admin note
   ADMIN_MANUAL_NOTE

@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -18,7 +19,7 @@ async function bootstrap() {
   app.useLogger(logger);
   app.setGlobalPrefix(config.get<string>('API_PREFIX', 'api/v1'));
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
+  app.useGlobalInterceptors(new TransformInterceptor(app.get(Reflector)));
   app.use(helmet());
   app.enableCors({
     origin: config.get<string>(

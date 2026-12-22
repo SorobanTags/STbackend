@@ -15,6 +15,7 @@ import {
   ExecutionContext,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -45,7 +46,7 @@ function safeCompare(a: string, b: string): boolean {
 export class SmsCallbackSignatureGuard implements CanActivate {
   private readonly logger = new Logger(SmsCallbackSignatureGuard.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(@Optional() private readonly config?: ConfigService) {}
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<Request & { rawBody?: Buffer }>();
@@ -67,8 +68,10 @@ export class SmsCallbackSignatureGuard implements CanActivate {
 
     // 2. Resolve secret — prefer SMS_CALLBACK_SECRET, fall back to WEBHOOK_SECRET
     const secret =
-      this.config.get<string>('SMS_CALLBACK_SECRET') ??
-      this.config.get<string>('WEBHOOK_SECRET');
+      this.config?.get<string>('SMS_CALLBACK_SECRET') ??
+      this.config?.get<string>('WEBHOOK_SECRET') ??
+      process.env.SMS_CALLBACK_SECRET ??
+      process.env.WEBHOOK_SECRET;
 
     if (!secret) {
       this.logger.error('Neither SMS_CALLBACK_SECRET nor WEBHOOK_SECRET is configured.');

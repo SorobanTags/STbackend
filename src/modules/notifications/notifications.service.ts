@@ -1,10 +1,11 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationType } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @Injectable()
 export class NotificationsService {
@@ -15,6 +16,7 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly queueService: QueueService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {
     this.transporter = nodemailer.createTransport({
       host: this.config.get('SMTP_HOST'),
@@ -38,6 +40,8 @@ export class NotificationsService {
       const notification = await this.prisma.notification.create({
         data: { userId, type, title, message, data: data ?? {} },
       });
+
+      this.realtime?.emitNotification(userId, notification);
 
       const preferences = await this.getPreferences(userId);
       const channelState = preferences[type] ?? { email: true, push: true, inApp: true };
@@ -131,6 +135,11 @@ export class NotificationsService {
 
     const unreadCount = await this.prisma.notification.count({
       where: { userId, read: false },
+    });
+
+    this.realtime?.emitToUser(userId, 'notification:read', {
+      id,
+      unreadCount,
     });
 
     return {

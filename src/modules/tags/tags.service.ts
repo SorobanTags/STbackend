@@ -139,6 +139,14 @@ export class TagsService {
     };
   }
 
+  async findByCourse(courseId: string) {
+    return this.prisma.tag.findMany({
+      where: { courses: { some: { courseId } } },
+      orderBy: [{ usageCount: 'desc' }, { label: 'asc' }],
+      include: { _count: { select: { courses: true } } },
+    });
+  }
+
   // ----------------------------------------------------------
   // READ — single tag
   // ----------------------------------------------------------

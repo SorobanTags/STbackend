@@ -40,7 +40,7 @@ export class StellarService implements OnModuleInit {
 
   constructor(private readonly config: ConfigService) {}
 
-  async onModuleInit() {
+  onModuleInit(): void {
     const rpcUrl      = this.config.get<string>('STELLAR_RPC_URL');
     const networkName = this.config.get<string>('STELLAR_NETWORK', 'testnet');
     const contractId  = this.config.get<string>('SOROBANLARD_CONTRACT_ID');

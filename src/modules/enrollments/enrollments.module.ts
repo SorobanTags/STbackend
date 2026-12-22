@@ -10,10 +10,14 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { InvoicesModule } from '../invoices/invoices.module';
 import { ReferralsModule } from '../referrals/referrals.module';
 import { LessonsModule } from '../lessons/lessons.module';
+import { PrismaModule } from '../../common/prisma/prisma.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 
 @Module({
   imports: [
     ConfigModule,
+    PrismaModule,
+    RealtimeModule,
     NotificationsModule,
     InvoicesModule,
     ReferralsModule,

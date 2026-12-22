@@ -341,6 +341,13 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   RATE_LIMIT_EXEMPT_IPS?: string;
+
+  // ----------------------------------------------------------
+  // Audit logging
+  // ----------------------------------------------------------
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'AUDIT_LOG_RETENTION_DAYS must be numeric' })
+  AUDIT_LOG_RETENTION_DAYS?: string;
 }
 
 /**

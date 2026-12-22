@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { fileTypeFromBuffer } from 'file-type';
+import { fromBuffer as fileTypeFromBuffer } from 'file-type';
 
 const ALLOWED_MIME_TYPES = [
   'image/png',

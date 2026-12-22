@@ -180,6 +180,8 @@ Readiness probe for container orchestrators (no auth; exempt from IP rate limiti
 | Method | Path                 | Description                                                                                                                               |
 | ------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/health`            | Aggregate readiness check: **Postgres** (Prisma ping), **Redis** (ping), **Meilisearch** (health) + informational event-poller checkpoint |
+| `GET`  | `/health/live`       | Liveness probe: `200` while the process is serving requests; checks no dependencies |
+| `GET`  | `/health/ready`      | Readiness probe: same checks and response as `/health` |
 | `GET`  | `/health/checkpoint` | Authoritative Stellar event-poller ledger checkpoint status (crash recovery)                                                              |
 
 Response shape for `GET /health` — `200` when every critical dependency is up, `503` (via `ServiceUnavailableException`) as soon as one is down, so orchestrators stop routing traffic to the unhealthy instance:
@@ -322,6 +324,19 @@ npx prisma generate
 npm run start:dev
 ```
 
+### Docker Compose
+
+Runs the API with hot reload plus PostgreSQL, Redis and Meilisearch; no `.env` is needed:
+
+```bash
+docker compose up --build
+curl http://localhost:3000/api/v1/health/ready
+docker compose down      # add -v to also delete the data volumes
+```
+
+The app container syncs the schema with `prisma db push`, because the migration
+history has no initial baseline and cannot be applied to an empty database.
+
 API: `http://localhost:3000/api/v1`
 Swagger: `http://localhost:3000/docs`
 
@@ -337,8 +352,8 @@ npm run test:cov
 ```
 
 CI runs the same lint, build, and test checks on Node.js 20, generates the
-Prisma client, applies migrations to a disposable PostgreSQL service, and
-checks the migration history against `prisma/schema.prisma`.
+Prisma client, applies `prisma/schema.prisma` to a disposable PostgreSQL
+service, and builds the production Docker image.
 
 ---
 

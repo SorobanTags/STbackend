@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { EnvironmentVariables } from './env.validation';
@@ -34,8 +35,13 @@ const validEnv: Record<string, unknown> = {
   SMTP_HOST: 'smtp.example.com',
   SMTP_PORT: '587',
   SMTP_USER: 'user',
-  SMTP_PASSWORD: 'pass',
-  SMTP_FROM: 'no-reply@example.com',
+  SMTP_PASS: 'pass',
+  EMAIL_FROM: 'no-reply@example.com',
+  STELLAR_RPC_URL: 'https://soroban-testnet.stellar.org',
+  STELLAR_HORIZON_URL: 'https://horizon-testnet.stellar.org',
+  ADMIN_STELLAR_ADDRESS: 'G' + 'X'.repeat(55),
+  TREASURY_STELLAR_ADDRESS: 'G' + 'X'.repeat(55),
+  CAPTCHA_SECRET_KEY: 'captcha',
 };
 
 describe('EnvironmentVariables', () => {
@@ -51,5 +57,19 @@ describe('EnvironmentVariables', () => {
     expect(redisPortError).toBeDefined();
     expect(redisPortError?.constraints).toBeDefined();
     expect(Object.keys(redisPortError?.constraints ?? {})).toContain('matches');
+  });
+
+  it('accepts Docker Compose service hostnames', () => {
+    const errors = validate({
+      ...validEnv,
+      MEILISEARCH_HOST: 'http://meilisearch:7700',
+      REDIS_URL: 'redis://redis:6379',
+    });
+    expect(errors).toHaveLength(0);
+  });
+
+  it('still rejects malformed URLs', () => {
+    const errors = validate({ ...validEnv, MEILISEARCH_HOST: 'not a url' });
+    expect(errors.map((e) => e.property)).toEqual(['MEILISEARCH_HOST']);
   });
 });

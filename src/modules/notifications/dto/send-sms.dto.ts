@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
-import { SmsTemplateKey } from '../sms.service';
+import { SmsTemplateKey } from '@prisma/client';
 
 export class SendSmsDto {
   @ApiProperty({ description: 'Recipient phone number', example: '+15551234567' })

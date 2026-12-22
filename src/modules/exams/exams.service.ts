@@ -298,6 +298,19 @@ export class ExamsService {
       exam.course?.instructorAddress === userId;
 
     if (!isAdmin && !isOwner) {
-      throw new ForbiddenException('Only the course instructor or an admin can delete
+      throw new ForbiddenException('Only the course instructor or an admin can delete this exam');
+    }
 
-/* … truncated 329 chars — edit only what you need near the top … */
+    const existingAttempt = await this.prisma.examAttempt.findFirst({
+      where: { examId },
+    });
+
+    if (existingAttempt) {
+      throw new BadRequestException('Cannot delete exam with existing student attempts');
+    }
+
+    return this.prisma.exam.delete({
+      where: { id: examId },
+    });
+  }
+}

@@ -157,4 +157,18 @@ describe('HealthController (Issue #80 — checkpoint via health endpoint)', () =
     expect(err.getResponse().details.database).toBeDefined();
     expect(err.getResponse().details.redis.status).toBe('down');
   });
+
+  it('GET /health/live stays up without touching dependencies', () => {
+    expect(controller.live()).toEqual({ status: 'ok', uptimeSeconds: expect.any(Number) });
+    expect(mockCache.ping).not.toHaveBeenCalled();
+    expect(mockSearch.ping).not.toHaveBeenCalled();
+    expect(mockPrisma.$queryRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it('GET /health/ready is 200 when healthy and 503 when a dependency is down', async () => {
+    await expect(controller.ready()).resolves.toMatchObject({ status: 'ok' });
+
+    mockCache.ping.mockRejectedValue(new Error('ECONNREFUSED'));
+    await expect(controller.ready()).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
 });

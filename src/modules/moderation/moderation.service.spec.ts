@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ModerationService } from './moderation.service';
+import { CacheService } from '../../common/cache/cache.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { ReportCategory, ReportTargetType, ReportStatus, CourseStatus } from '@prisma/client';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
@@ -31,6 +32,7 @@ describe('ModerationService', () => {
       providers: [
         ModerationService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: CacheService, useValue: { invalidateNamespace: jest.fn() } },
       ],
     }).compile();
 

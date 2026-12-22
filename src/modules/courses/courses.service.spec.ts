@@ -206,6 +206,18 @@ describe('CoursesService', () => {
   // FIND ALL
   // ----------------------------------------------------------
 
+  describe('cache invalidation', () => {
+    it('clears cached search results when a course is submitted for review', async () => {
+      mockPrisma.course.findUnique.mockResolvedValue({ ...MOCK_COURSE, status: CourseStatus.DRAFT });
+      mockPrisma.course.update.mockResolvedValue({ ...MOCK_COURSE, status: CourseStatus.PENDING });
+      mockCacheService.invalidateNamespace.mockClear();
+
+      await service.submitForReview('COURSE-TAILORING-001', 'instructor-1');
+
+      expect(mockCacheService.invalidateNamespace).toHaveBeenCalledWith('courses:list');
+    });
+  });
+
   describe('findAll()', () => {
     it('returns paginated active courses', async () => {
       const mockCourses = [MOCK_COURSE];

@@ -5,6 +5,7 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { KycService } from '../kyc/kyc.service';
 import { PayoutQueryDto } from './dto/payout-query.dto';
@@ -55,7 +56,7 @@ export class PayoutsService {
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) where.createdAt.gte = new Date(startDate);
-      if (endDate) where.createdAt.lte = new Date(endDate);
+      if (endDate) where.createdAt.lte = parseRangeEnd(endDate);
     }
 
     const [data, total] = await this.prisma.$transaction([

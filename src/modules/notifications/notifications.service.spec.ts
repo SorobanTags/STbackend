@@ -249,7 +249,28 @@ describe('NotificationsService', () => {
         'Your course is live',
       );
 
-      expect(result).toEqual({ id: 'notif-1', read: false, emailJobId: undefined });
+      expect(result).toEqual({
+        id: 'notif-1',
+        read: false,
+        emailJobId: undefined,
+        emailError: 'queue unavailable',
+      });
+    });
+
+    it('fails the email job when the SMTP server rejects the recipient', async () => {
+      mockSendMail.mockResolvedValueOnce({ rejected: ['user@example.com'] });
+      mockPrisma.notification.update.mockClear();
+
+      await expect(
+        service.processEmailJob({
+          notificationId: 'notif-1',
+          to: 'user@example.com',
+          subject: 'S',
+          text: 'T',
+          type: NotificationType.COURSE_APPROVED,
+        }),
+      ).rejects.toThrow('rejected');
+      expect(mockPrisma.notification.update).not.toHaveBeenCalled();
     });
 
     it('swallows persistence errors instead of throwing', async () => {

@@ -571,6 +571,14 @@ model Assignment {
   title        String
   description  String
   instructions String?
+  // Grading scheme (#197)
+  maxScore           Int       @default(100)
+  passingScore       Int       @default(60)
+  /// [{ id, title, description?, maxPoints }]; points must add up to maxScore
+  rubric             Json?
+  dueAt              DateTime?
+  /// Percent of the earned score deducted per started day late (0 = no penalty)
+  latePenaltyPercent Int       @default(0)
   createdAt    DateTime @default(now())
 
   // Relations
@@ -590,10 +598,18 @@ model AssignmentSubmission {
   feedback     String?          // instructor feedback
   submittedAt  DateTime         @default(now())
   reviewedAt   DateTime?
+  // Grade (#197)
+  score        Float?           // final score after late penalty
+  rawScore     Float?           // score before late penalty
+  rubricScores Json?            // [{ criterionId, points, comment? }]
+  latePenalty  Float?           // points deducted for lateness
+  gradedBy     String?
+  gradedAt     DateTime?
 
   // Relations
   assignment Assignment @relation(fields: [assignmentId], references: [id])
   student    User       @relation(fields: [studentId], references: [id])
+  gradeEvents AssignmentGradeEvent[]
 
   @@unique([assignmentId, studentId])
   @@index([status])
@@ -1881,4 +1897,25 @@ model CronJobRun {
   @@index([startedAt])
   @@index([status])
   @@map("cron_job_runs")
+}
+
+/// Audit trail of every grade and regrade (#197).
+model AssignmentGradeEvent {
+  id           String   @id @default(uuid())
+  submissionId String
+  gradedBy     String
+  score        Float
+  rawScore     Float
+  latePenalty  Float    @default(0)
+  rubricScores Json?
+  feedback     String
+  passed       Boolean
+  /// Set when an already graded submission is graded again
+  regradeReason String?
+  createdAt    DateTime @default(now())
+
+  submission AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId, createdAt])
+  @@map("assignment_grade_events")
 }

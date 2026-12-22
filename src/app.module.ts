@@ -47,10 +47,12 @@ import { BadgesModule } from './modules/badges/badges.module';
 import { PrivacyModule } from './modules/privacy/privacy.module';
 import { QuestionsModule } from './modules/lessons/questions.module';
 import { KycModule } from './modules/kyc/kyc.module';
+import { ApiVersioningModule } from './common/versioning/api-versioning.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env', validate: validateEnv }),
+    ApiVersioningModule,
 
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],

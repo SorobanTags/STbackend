@@ -773,6 +773,8 @@ model ChainEvent {
   eventName  String
   ledger     Int
   txHash     String
+  /// RPC event id ("<ledger>-<index>"); unique so a replayed event is stored and applied once (#212).
+  eventId    String?  @unique
   payload    Json
   processed  Boolean  @default(false)
   createdAt  DateTime @default(now())
@@ -794,6 +796,12 @@ model EventPollerCheckpoint {
   id                       String    @id @default(uuid())
   key                      String    @unique
   lastProcessedLedger      Int       @default(0)
+  /// Paging token of the last processed event; resumes mid-ledger after a restart (#212).
+  lastCursor               String?
+  /// Set when the checkpoint fell outside the RPC's retention window and events were skipped (#212).
+  lastGapFromLedger        Int?
+  lastGapToLedger          Int?
+  lastGapDetectedAt        DateTime?
   lastPolledAt             DateTime?
   lastWriteError           String?
   consecutiveWriteFailures Int       @default(0)
@@ -1881,4 +1889,35 @@ model CronJobRun {
   @@index([startedAt])
   @@index([status])
   @@map("cron_job_runs")
+}
+
+enum VideoTranscodeStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+/// One transcode of an uploaded video (#208). Written by the BullMQ worker
+/// for local ffmpeg jobs and by POST /webhooks/transcode for an external
+/// transcoding service, so the result survives Redis job eviction.
+model VideoTranscode {
+  id            String               @id @default(uuid())
+  videoId       String               @unique
+  /// "ffmpeg" (local worker) or "external" (TRANSCODE_SERVICE_URL)
+  provider      String
+  status        VideoTranscodeStatus @default(QUEUED)
+  progress      Int                  @default(0)
+  sourcePath    String
+  queueJobId    String?
+  externalJobId String?              @unique
+  /// { "<preset>": { url, originUrl, cdnUrl, ... } }
+  variants      Json?
+  failureReason String?
+  completedAt   DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([status])
+  @@map("video_transcodes")
 }

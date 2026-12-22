@@ -1,7 +1,11 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { StellarService } from '../../common/stellar/stellar.service';
+import {
+  EVENT_PAGE_LIMIT,
+  StellarService,
+  parseLedgerRangeError,
+} from '../../common/stellar/stellar.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '@prisma/client';
 
@@ -11,12 +15,29 @@ export const EVENT_POLLER_CHECKPOINT_KEY = 'stellar-event-poller';
 /** Number of ledgers to rewind behind the chain tip on a cold start. */
 const COLD_START_LOOKBACK = 10;
 
+/**
+ * Pages read per poll tick. A backlog (e.g. after downtime) drains at up to
+ * MAX_PAGES_PER_POLL * EVENT_PAGE_LIMIT events every 5 seconds.
+ */
+export const MAX_PAGES_PER_POLL = 10;
+
+/** Range of ledgers skipped because the checkpoint fell outside RPC retention. */
+export interface PollerGap {
+  fromLedger: number;
+  toLedger: number;
+  detectedAt: Date;
+}
+
 export interface CheckpointStatus {
   key: string;
   /** Ledger the running process will poll from next. */
   lastProcessedLedger: number;
   /** Ledger currently persisted in the database (null if never written). */
   persistedLedger: number | null;
+  /** Paging token of the last processed event; the next poll resumes right after it. */
+  cursor: string | null;
+  /** Ledgers skipped because the checkpoint was older than the RPC keeps, if that happened. */
+  lastGap: PollerGap | null;
   lastPolledAt: Date | null;
   /** How the poller obtained its starting ledger on the last boot. */
   resumedFromCheckpoint: boolean;
@@ -55,6 +76,8 @@ export class EventsService implements OnModuleInit {
   private consecutiveWriteFailures = 0;
   private lastWriteError: string | null = null;
   private lastPolledAt: Date | null = null;
+  private cursor: string | null = null;
+  private lastGap: PollerGap | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -84,10 +107,20 @@ export class EventsService implements OnModuleInit {
         );
       } else {
         this.lastProcessedLedger = checkpoint.lastProcessedLedger;
+        this.cursor = checkpoint.lastCursor ?? null;
         this.resumedFromCheckpoint = true;
         this.logger.log(
-          `Resumed event poller from persisted ledger ${this.lastProcessedLedger}`,
+          this.cursor
+            ? `Resumed event poller after event ${this.cursor} (ledger ${this.lastProcessedLedger})`
+            : `Resumed event poller from persisted ledger ${this.lastProcessedLedger}`,
         );
+      }
+      if (checkpoint.lastGapFromLedger != null && checkpoint.lastGapToLedger != null) {
+        this.lastGap = {
+          fromLedger: checkpoint.lastGapFromLedger,
+          toLedger: checkpoint.lastGapToLedger,
+          detectedAt: checkpoint.lastGapDetectedAt ?? new Date(0),
+        };
       }
       return;
     }
@@ -136,17 +169,7 @@ export class EventsService implements OnModuleInit {
 
     let fetchSucceeded = false;
     try {
-      const events = await this.stellar.fetchContractEvents(this.lastProcessedLedger);
-      fetchSucceeded = true;
-
-      if (events.length) {
-        this.logger.log(`Processing ${events.length} chain event(s)`);
-
-        for (const event of events) {
-          await this.processEvent(event);
-          this.lastProcessedLedger = Math.max(this.lastProcessedLedger, event.ledger + 1);
-        }
-      }
+      fetchSucceeded = await this.drainEvents();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error('Event polling failed', message);
@@ -167,7 +190,86 @@ export class EventsService implements OnModuleInit {
       }
     }
     this.isPolling = false;
+  }
+
+  /**
+   * Reads pages of events from the checkpoint onwards and processes them in
+   * order. Returns true when at least the first fetch succeeded, so the caller
+   * persists the progress made.
+   *
+   * - Pages are followed with the RPC cursor, so a ledger whose events span two
+   *   pages is never cut short (the old `ledger + 1` jump skipped the rest).
+   * - Progress (cursor and ledger) moves one event at a time. If an event fails,
+   *   the tick stops there and the next tick retries it instead of skipping it.
+   * - A checkpoint older than the RPC's retention window can never be read
+   *   again; the poller jumps to the oldest ledger the RPC holds and records the
+   *   skipped range as a gap instead of failing on every tick.
+   */
+  private async drainEvents(): Promise<boolean> {
+    let fetched = false;
+    for (let page = 0; page < MAX_PAGES_PER_POLL; page++) {
+      let events: any[];
+      try {
+        events = await this.stellar.fetchContractEvents(this.lastProcessedLedger, this.cursor);
+      } catch (error) {
+        if (!fetched && this.recoverFromRetentionGap(error)) {
+          // Retry from the oldest available ledger on the next page iteration.
+          fetched = true;
+          continue;
+        }
+        if (fetched) {
+          this.logger.warn(`Stopping this poll after a failed page fetch: ${(error as Error)?.message}`);
+          return true;
+        }
+        throw error;
+      }
+      fetched = true;
+
+      if (events.length) this.logger.log(`Processing ${events.length} chain event(s)`);
+      for (const event of events) {
+        try {
+          await this.processEvent(event);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.error(
+            `Event ${this.eventKey(event) ?? `at ledger ${event.ledger}`} failed; ` +
+              `it will be retried on the next poll`,
+            message,
+          );
+          return true;
+        }
+        this.lastProcessedLedger = Math.max(this.lastProcessedLedger, event.ledger + 1);
+        this.cursor = this.eventCursor(event) ?? this.cursor;
+      }
+
+      // A short page means we have caught up. Without a cursor we can't ask for
+      // the next page, so stop rather than re-reading the same one.
+      if (events.length < EVENT_PAGE_LIMIT || !this.cursor) break;
     }
+    return fetched;
+  }
+
+  /**
+   * When the RPC says the requested start is outside the ledgers it keeps,
+   * move to its oldest ledger, drop the cursor and remember the skipped range.
+   * Returns true when it recovered and the fetch should be retried.
+   */
+  private recoverFromRetentionGap(error: unknown): boolean {
+    const range = parseLedgerRangeError(error);
+    if (!range || this.lastProcessedLedger >= range.oldest) return false;
+    this.lastGap = {
+      fromLedger: this.lastProcessedLedger,
+      toLedger: range.oldest - 1,
+      detectedAt: new Date(),
+    };
+    this.logger.error(
+      `Checkpoint ledger ${this.lastProcessedLedger} is older than the RPC's retention ` +
+        `(oldest ${range.oldest}); events in ledgers ${this.lastGap.fromLedger}-` +
+        `${this.lastGap.toLedger} can't be read and were skipped. Resuming at ${range.oldest}.`,
+    );
+    this.lastProcessedLedger = range.oldest;
+    this.cursor = null;
+    return true;
   }
 
   // ----------------------------------------------------------
@@ -198,11 +300,15 @@ export class EventsService implements OnModuleInit {
         create: {
           key: EVENT_POLLER_CHECKPOINT_KEY,
           lastProcessedLedger: this.lastProcessedLedger,
+          lastCursor: this.cursor,
           lastPolledAt: this.lastPolledAt,
+          ...this.gapColumns(),
         },
         update: {
           lastProcessedLedger: this.lastProcessedLedger,
+          lastCursor: this.cursor,
           lastPolledAt: this.lastPolledAt,
+          ...this.gapColumns(),
           lastWriteError: null,
           consecutiveWriteFailures: 0,
         },
@@ -233,6 +339,16 @@ export class EventsService implements OnModuleInit {
     }
   }
 
+  private gapColumns() {
+    return this.lastGap
+      ? {
+          lastGapFromLedger: this.lastGap.fromLedger,
+          lastGapToLedger: this.lastGap.toLedger,
+          lastGapDetectedAt: this.lastGap.detectedAt,
+        }
+      : {};
+  }
+
   /** Current checkpoint state, exposed through GET /health/checkpoint. */
   async getCheckpointStatus(): Promise<CheckpointStatus> {
     let persisted: Awaited<ReturnType<typeof this.loadCheckpoint>> = null;
@@ -248,6 +364,8 @@ export class EventsService implements OnModuleInit {
       key: EVENT_POLLER_CHECKPOINT_KEY,
       lastProcessedLedger: this.lastProcessedLedger,
       persistedLedger: persisted?.lastProcessedLedger ?? null,
+      cursor: this.cursor,
+      lastGap: this.lastGap,
       lastPolledAt: persisted?.lastPolledAt ?? this.lastPolledAt,
       resumedFromCheckpoint: this.resumedFromCheckpoint,
       consecutiveWriteFailures: this.consecutiveWriteFailures,
@@ -256,12 +374,36 @@ export class EventsService implements OnModuleInit {
     };
   }
 
+  /**
+   * Stores and applies one event. Events with an RPC id are applied at most
+   * once: a replay (after a crash between applying an event and saving the
+   * checkpoint, or after the retry of a failed tick) is recognised and skipped,
+   * so e.g. `totalEnrollments` is not incremented twice.
+   */
   private async processEvent(event: any) {
     const eventName = this.extractEventName(event);
     const payload   = this.extractPayload(event);
+    const eventId   = this.eventKey(event);
 
-    await this.saveRawEvent(eventName, event, payload);
+    if (eventId) {
+      const existing = await this.prisma.chainEvent.findUnique({ where: { eventId } });
+      if (existing?.processed) {
+        this.logger.debug?.(`Skipping already processed event ${eventId}`);
+        return;
+      }
+      if (!existing) await this.saveRawEvent(eventName, event, payload, eventId);
+    } else {
+      await this.saveRawEvent(eventName, event, payload);
+    }
 
+    await this.applyEvent(eventName, payload);
+
+    if (eventId) {
+      await this.prisma.chainEvent.updateMany({ where: { eventId }, data: { processed: true } });
+    }
+  }
+
+  private async applyEvent(eventName: string, payload: any) {
     switch (eventName) {
       case 'course_registered':    return this.handleCourseRegistered(payload);
       case 'course_approved':      return this.handleCourseApproved(payload);
@@ -273,6 +415,18 @@ export class EventsService implements OnModuleInit {
       case 'certificate_revoked':  return this.handleCertificateRevoked(payload);
       default: this.logger.warn(`Unknown event: ${eventName}`);
     }
+  }
+
+  /** The RPC's stable id for an event ("<ledger>-<index>"), if it has one. */
+  private eventKey(event: any): string | null {
+    const id = event?.id ?? event?.pagingToken;
+    return typeof id === 'string' && id.length > 0 ? id : null;
+  }
+
+  /** Token to resume right after this event. */
+  private eventCursor(event: any): string | null {
+    const token = event?.pagingToken ?? event?.id;
+    return typeof token === 'string' && token.length > 0 ? token : null;
   }
 
   // ----------------------------------------------------------
@@ -407,7 +561,7 @@ export class EventsService implements OnModuleInit {
     catch { return null; }
   }
 
-  private async saveRawEvent(eventName: string, event: any, payload: any) {
+  private async saveRawEvent(eventName: string, event: any, payload: any, eventId?: string) {
     try {
       const courseId = typeof payload === 'string' ? payload :
         Array.isArray(payload) && typeof payload[0] === 'string' ? payload[0] : null;
@@ -419,6 +573,7 @@ export class EventsService implements OnModuleInit {
           txHash:   event.txHash ?? '',
           payload:  payload ?? {},
           courseId: courseId || undefined,
+          ...(eventId ? { eventId } : {}),
         },
       });
     } catch (error) {

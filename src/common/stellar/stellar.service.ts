@@ -25,6 +25,21 @@ import {
  * (for course approval, mark_completed, issue_certificate) is managed
  * by a separate secure signing service in production.
  */
+/** Events requested per getEvents call. */
+export const EVENT_PAGE_LIMIT = 100;
+
+/**
+ * Reads the ledger range out of an RPC error such as
+ * "startLedger must be within the ledger range: 51200 - 172000".
+ * Returns null when the error is about something else.
+ */
+export function parseLedgerRangeError(error: unknown): { oldest: number; latest: number } | null {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const match = /ledger range:?\s*(\d+)\s*-\s*(\d+)/i.exec(message);
+  if (!match) return null;
+  return { oldest: Number(match[1]), latest: Number(match[2]) };
+}
+
 @Injectable()
 export class StellarService implements OnModuleInit {
   private readonly logger = new Logger(StellarService.name);
@@ -120,23 +135,23 @@ export class StellarService implements OnModuleInit {
   // ----------------------------------------------------------
 
   /**
-   * Fetch SorobanLard contract events from a given ledger.
+   * Fetch one page (up to EVENT_PAGE_LIMIT) of SorobanLard contract events.
    * Called every 5 seconds by EventsService.
+   *
+   * With a `cursor` (an event's paging token) the page starts right after that
+   * event, so a ledger whose events span two pages is never cut short. Without
+   * one it starts at `startLedger`. The RPC refuses both together.
    */
   async fetchContractEvents(
     startLedger: number,
+    cursor?: string | null,
   ): Promise<SorobanRpc.Api.EventResponse[]> {
+    const filters = [{ type: 'contract' as const, contractIds: [this.contractId] }];
+    const request = cursor
+      ? { cursor, filters, limit: EVENT_PAGE_LIMIT }
+      : { startLedger, filters, limit: EVENT_PAGE_LIMIT };
     const result = await this.withRetry('fetchContractEvents', () =>
-      this.rpcClient.getEvents({
-        startLedger,
-        filters: [
-          {
-            type: 'contract',
-            contractIds: [this.contractId],
-          },
-        ],
-        limit: 100,
-      }),
+      this.rpcClient.getEvents(request as SorobanRpc.Server.GetEventsRequest),
     );
     return result.events ?? [];
   }

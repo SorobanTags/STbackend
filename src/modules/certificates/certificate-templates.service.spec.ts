@@ -277,4 +277,121 @@ describe('CertificateTemplatesService', () => {
         .rejects.toBeInstanceOf(NotFoundException);
     });
   });
+
+  // ----------------------------------------------------------
+  // Issue #210 — template management
+  // ----------------------------------------------------------
+  describe('placeholders (#210)', () => {
+    it('lists every placeholder with its token', () => {
+      const { placeholders, fields } = service.listPlaceholders();
+      expect(placeholders.map((p) => p.token)).toEqual(
+        expect.arrayContaining(['{{studentName}}', '{{courseTitle}}', '{{issueDate}}']),
+      );
+      expect(fields).toContain('layout.bodyText');
+    });
+
+    it('finds unknown placeholders in every interpolated field', () => {
+      expect(
+        service.findUnknownPlaceholders({
+          layout: { titleText: 'Hi {{ studentNam }}', bodyText: '{{courseTitle}} on {{date}}' },
+          branding: { footerText: '{{organizationName}} {{url}}' },
+        }),
+      ).toEqual([
+        'layout.titleText: {{ studentNam }}',
+        'layout.bodyText: {{date}}',
+        'branding.footerText: {{url}}',
+      ]);
+    });
+
+    it('rejects a create with a typo in a placeholder', async () => {
+      await expect(
+        service.create('admin-1', {
+          name: 'Bad',
+          category: 'Tailoring',
+          layout: { ...COMPLETE_LAYOUT, bodyText: 'Awarded to {{studentNam}}' },
+        } as any),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.certificateTemplate.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an update that introduces an unknown placeholder', async () => {
+      mockPrisma.certificateTemplate.findUnique.mockResolvedValue(makeRow());
+      await expect(
+        service.update('tmpl-1', { branding: { footerText: 'See {{verifyUrl}}' } } as any),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.certificateTemplate.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses to activate a stored template with an unknown placeholder', async () => {
+      mockPrisma.certificateTemplate.findUnique.mockResolvedValue(
+        makeRow({ layout: { ...COMPLETE_LAYOUT, bodyText: '{{learner}} completed {{courseTitle}}' } }),
+      );
+      await expect(service.activate('tmpl-1')).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('duplicate (#210)', () => {
+    it('copies an active template into an inactive draft', async () => {
+      mockPrisma.certificateTemplate.findUnique.mockResolvedValue(makeRow({ isActive: true }));
+      mockPrisma.certificateTemplate.create.mockImplementation(({ data }: any) =>
+        Promise.resolve(makeRow({ ...data, id: 'tmpl-2', activatedAt: null })),
+      );
+
+      const copy = await service.duplicate('tmpl-1', 'admin-2');
+
+      expect(mockPrisma.certificateTemplate.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          name: 'Tailoring Classic (copy)',
+          category: 'Tailoring',
+          isActive: false,
+          createdById: 'admin-2',
+          layout: COMPLETE_LAYOUT,
+        }),
+      });
+      expect(copy.isActive).toBe(false);
+      expect(copy.id).toBe('tmpl-2');
+    });
+
+    it('takes a new name and category', async () => {
+      mockPrisma.certificateTemplate.findUnique.mockResolvedValue(makeRow());
+      mockPrisma.certificateTemplate.create.mockImplementation(({ data }: any) =>
+        Promise.resolve(makeRow({ ...data, id: 'tmpl-3' })),
+      );
+
+      await service.duplicate('tmpl-1', 'admin-1', { name: 'Makeup v1', category: 'Makeup' });
+
+      expect(mockPrisma.certificateTemplate.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ name: 'Makeup v1', category: 'Makeup' }),
+      });
+    });
+
+    it('404s for a missing template', async () => {
+      mockPrisma.certificateTemplate.findUnique.mockResolvedValue(null);
+      await expect(service.duplicate('nope', 'admin-1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('previewDraft (#210)', () => {
+    it('renders an unsaved configuration without writing anything', async () => {
+      const pdf = await service.previewDraft({
+        category: 'Tailoring',
+        branding: COMPLETE_BRANDING,
+        layout: { ...COMPLETE_LAYOUT, titleText: 'Award for {{studentName}}' },
+        signatures: COMPLETE_SIGNATURES,
+        studentName: 'Test Student',
+      } as any);
+
+      expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
+      expect(mockPrisma.certificateTemplate.create).not.toHaveBeenCalled();
+      expect(mockPrisma.certificateTemplate.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects unknown placeholders in a draft', async () => {
+      await expect(
+        service.previewDraft({ layout: { bodyText: '{{nope}}' } } as any),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
 });
+

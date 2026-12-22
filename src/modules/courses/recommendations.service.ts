@@ -2,6 +2,14 @@ import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CourseStatus } from '@prisma/client';
 
+export type RecommendationMatchReason =
+  | 'co_enrollment'
+  | 'category_fallback'
+  | 'enrolled_category'
+  | 'wishlist_category'
+  | 'trending'
+  | 'trending_fallback';
+
 export interface RecommendedCourseItem {
   id: string;
   title: string;
@@ -11,15 +19,38 @@ export interface RecommendedCourseItem {
   avgRating: number;
   totalEnrollments: number;
   thumbnailUrl?: string | null;
-  matchReason: 'co_enrollment' | 'category_fallback';
+  matchReason: RecommendationMatchReason;
   score?: number;
 }
 
 @Injectable()
 export class RecommendationsService {
   private readonly logger = new Logger(RecommendationsService.name);
+  private readonly defaultLimit = 5;
+  private readonly maxLimit = 20;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  private normalizeLimit(limit: number | undefined, fallback = this.defaultLimit): number {
+    const parsed = Number(limit);
+    if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+    return Math.min(Math.floor(parsed), this.maxLimit);
+  }
+
+  private toItem(course: any, matchReason: RecommendationMatchReason, score?: number): RecommendedCourseItem {
+    return {
+      id: course.id,
+      title: course.title,
+      category: course.category,
+      level: course.level,
+      price: course.price,
+      avgRating: course.avgRating,
+      totalEnrollments: course.totalEnrollments,
+      thumbnailUrl: course.thumbnailUrl,
+      matchReason,
+      ...(score !== undefined ? { score } : {}),
+    };
+  }
 
   async getRecommendations(courseId: string, limit: number = 5): Promise<RecommendedCourseItem[]> {
     const targetCourse = await this.prisma.course.findUnique({
@@ -31,11 +62,10 @@ export class RecommendationsService {
       throw new NotFoundException(`Course with ID ${courseId} not found`);
     }
 
-    const effectiveLimit = limit > 0 && limit <= 20 ? limit : 5;
+    const effectiveLimit = this.normalizeLimit(limit, this.defaultLimit);
     const recommendations: RecommendedCourseItem[] = [];
     const addedCourseIds = new Set<string>([targetCourse.id]);
 
-    // 1. Co-enrollment recommendation logic
     const studentEnrollments = await this.prisma.enrollment.findMany({
       where: { courseId: targetCourse.id },
       select: { studentId: true },
@@ -55,7 +85,6 @@ export class RecommendationsService {
         },
       });
 
-      // Count occurrences per course
       const courseCounts = new Map<string, { course: any; count: number }>();
       coEnrollments.forEach((e) => {
         const cId = e.courseId;
@@ -65,7 +94,6 @@ export class RecommendationsService {
         courseCounts.get(cId)!.count += 1;
       });
 
-      // Sort by co-enrollment frequency descending
       const sortedCoEnrollments = Array.from(courseCounts.values()).sort(
         (a, b) => b.count - a.count,
       );
@@ -73,22 +101,10 @@ export class RecommendationsService {
       for (const item of sortedCoEnrollments) {
         if (recommendations.length >= effectiveLimit) break;
         addedCourseIds.add(item.course.id);
-        recommendations.push({
-          id: item.course.id,
-          title: item.course.title,
-          category: item.course.category,
-          level: item.course.level,
-          price: item.course.price,
-          avgRating: item.course.avgRating,
-          totalEnrollments: item.course.totalEnrollments,
-          thumbnailUrl: item.course.thumbnailUrl,
-          matchReason: 'co_enrollment',
-          score: item.count,
-        });
+        recommendations.push(this.toItem(item.course, 'co_enrollment', item.count));
       }
     }
 
-    // 2. Category-based fallback ranking
     if (recommendations.length < effectiveLimit) {
       const needed = effectiveLimit - recommendations.length;
       const fallbackCourses = await this.prisma.course.findMany({
@@ -103,17 +119,125 @@ export class RecommendationsService {
 
       for (const course of fallbackCourses) {
         addedCourseIds.add(course.id);
-        recommendations.push({
-          id: course.id,
-          title: course.title,
-          category: course.category,
-          level: course.level,
-          price: course.price,
-          avgRating: course.avgRating,
-          totalEnrollments: course.totalEnrollments,
-          thumbnailUrl: course.thumbnailUrl,
-          matchReason: 'category_fallback',
-        });
+        recommendations.push(this.toItem(course, 'category_fallback'));
+      }
+    }
+
+    return recommendations;
+  }
+
+  async getTrendingCourses(
+    limit: number = 10,
+    category?: string,
+  ): Promise<RecommendedCourseItem[]> {
+    return this.fetchTrending(limit, category);
+  }
+
+  private async fetchTrending(
+    limit: number,
+    category?: string,
+    excludeIds: string[] = [],
+  ): Promise<RecommendedCourseItem[]> {
+    const effectiveLimit = this.normalizeLimit(limit, 10);
+    const courses = await this.prisma.course.findMany({
+      where: {
+        status: CourseStatus.ACTIVE,
+        ...(category ? { category } : {}),
+        ...(excludeIds.length ? { id: { notIn: excludeIds } } : {}),
+      },
+      orderBy: [
+        { totalEnrollments: 'desc' },
+        { avgRating: 'desc' },
+        { createdAt: 'desc' },
+      ],
+      take: effectiveLimit,
+    });
+
+    return courses.map((course) =>
+      this.toItem(course, 'trending', course.totalEnrollments),
+    );
+  }
+
+  async getPersonalizedRecommendations(
+    studentId: string,
+    limit: number = 10,
+  ): Promise<RecommendedCourseItem[]> {
+    const effectiveLimit = this.normalizeLimit(limit, 10);
+
+    const [enrollments, wishlistItems] = await Promise.all([
+      this.prisma.enrollment.findMany({
+        where: { studentId },
+        select: { courseId: true, course: { select: { category: true } } },
+      }),
+      this.prisma.wishlistItem.findMany({
+        where: { studentId },
+        select: { courseId: true, course: { select: { category: true } } },
+      }),
+    ]);
+
+    const enrolledCourseIds = new Set(enrollments.map((e) => e.courseId));
+    const wishlistCourseIds = new Set(wishlistItems.map((w) => w.courseId));
+
+    const categoryWeights = new Map<string, number>();
+    for (const enrollment of enrollments as any[]) {
+      const category = enrollment.course?.category;
+      if (category) categoryWeights.set(category, (categoryWeights.get(category) ?? 0) + 1);
+    }
+    for (const item of wishlistItems as any[]) {
+      const category = item.course?.category;
+      if (category) categoryWeights.set(category, (categoryWeights.get(category) ?? 0) + 2);
+    }
+
+    const added = new Set<string>(enrolledCourseIds);
+    const recommendations: RecommendedCourseItem[] = [];
+
+    if (categoryWeights.size > 0) {
+      const categories = Array.from(categoryWeights.keys());
+      const preferred = await this.prisma.course.findMany({
+        where: {
+          status: CourseStatus.ACTIVE,
+          category: { in: categories },
+          id: { notIn: Array.from(enrolledCourseIds) },
+        },
+        take: effectiveLimit * 2,
+      });
+
+      const ranked = preferred
+        .filter((course) => !added.has(course.id))
+        .map((course) => {
+          const categoryWeight = categoryWeights.get(course.category) ?? 0;
+          const score =
+            categoryWeight * 10 +
+            Number(course.avgRating ?? 0) +
+            Number(course.totalEnrollments ?? 0) / 100 +
+            (wishlistCourseIds.has(course.id) ? 5 : 0);
+          const matchReason: RecommendationMatchReason = wishlistCourseIds.has(course.id)
+            ? 'wishlist_category'
+            : 'enrolled_category';
+          return this.toItem(course, matchReason, Number(score.toFixed(4)));
+        })
+        .sort(
+          (a, b) =>
+            (b.score ?? 0) - (a.score ?? 0) ||
+            b.totalEnrollments - a.totalEnrollments ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, effectiveLimit);
+
+      for (const item of ranked) {
+        added.add(item.id);
+        recommendations.push(item);
+      }
+    }
+
+    if (recommendations.length < effectiveLimit) {
+      const needed = effectiveLimit - recommendations.length;
+      const trending = await this.fetchTrending(needed, undefined, Array.from(added));
+      for (const item of trending) {
+        if (recommendations.length >= effectiveLimit) break;
+        if (added.has(item.id)) continue;
+        added.add(item.id);
+        recommendations.push({ ...item, matchReason: 'trending_fallback' });
       }
     }
 

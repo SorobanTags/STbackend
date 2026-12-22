@@ -30,6 +30,7 @@ describe('LessonsService (Ownership & IDOR Protection)', () => {
       findMany: jest.fn(),
       count: jest.fn(),
     },
+    $transaction: jest.fn((cb: any) => cb(mockPrisma)),
   };
 
   beforeEach(async () => {

@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { PrismaModule } from '../../common/prisma/prisma.module';
 import { BullModule } from '@nestjs/bullmq';
 import { UploadsService } from './uploads.service';
 import { CdnService } from './cdn.service';
@@ -9,6 +11,8 @@ import { VideoThumbnailService } from './video-thumbnail.service';
 
 @Module({
   imports: [
+    ConfigModule,
+    PrismaModule,
     BullModule.registerQueue({
       name: TRANSCODE_QUEUE,
     }),

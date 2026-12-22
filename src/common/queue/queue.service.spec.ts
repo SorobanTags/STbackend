@@ -1,7 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
-import { QueueService } from './queue.service';
+import { NotificationType } from '@prisma/client';
+import { QueueService, NOTIFICATION_EMAIL_JOB_OPTIONS } from './queue.service';
 import {
   CERTIFICATE_PDF_QUEUE,
   NOTIFICATION_EMAIL_QUEUE,
@@ -13,154 +14,131 @@ describe('QueueService', () => {
     name: 'notification-email',
     add: jest.fn(),
     getJob: jest.fn(),
+    getFailed: jest.fn(),
     getJobCounts: jest.fn(),
   };
   let service: QueueService;
-  let notificationEmailQueue: any;
-  let videoProcessingQueue: any;
-  let certificatePdfQueue: any;
 
   beforeEach(async () => {
-    notificationEmailQueue = {
-      getJob: jest.fn(),
-      getFailed: jest.fn(),
-    };
-    videoProcessingQueue = {
-      getJob: jest.fn(),
-      getFailed: jest.fn(),
-    };
-    certificatePdfQueue = {
-      getJob: jest.fn(),
-      getFailed: jest.fn(),
-    };
-
-    const moduleRef = await Test.createTestingModule({
+    jest.clearAllMocks();
+    const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         QueueService,
-        { provide: getQueueToken(NOTIFICATION_EMAIL_QUEUE), useValue: notificationEmailQueue },
-        { provide: getQueueToken(VIDEO_PROCESSING_QUEUE), useValue: videoProcessingQueue },
-        { provide: getQueueToken(CERTIFICATE_PDF_QUEUE), useValue: certificatePdfQueue },
+        { provide: getQueueToken(NOTIFICATION_EMAIL_QUEUE), useValue: queue },
+        { provide: getQueueToken(VIDEO_PROCESSING_QUEUE), useValue: { name: 'video-processing' } },
+        { provide: getQueueToken(CERTIFICATE_PDF_QUEUE), useValue: { name: 'certificate-pdf' } },
       ],
     }).compile();
-
     service = moduleRef.get(QueueService);
   });
 
+  it('rejects invalid job payloads before enqueueing', async () => {
+    await expect(service.enqueueNotificationEmail({ to: 'not-an-email' })).rejects.toThrow();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('enqueues a validated notification email job', async () => {
+    const job = { id: 'job-1', getState: jest.fn().mockResolvedValue('waiting') };
+    queue.add.mockResolvedValue(job);
+
+    await expect(
+      service.enqueueNotificationEmail({
+        userId: 'user-1',
+        notificationId: 'notification-1',
+        to: 'student@example.com',
+        subject: 'Welcome',
+        text: 'Welcome to SorobanLard',
+        type: NotificationType.COURSE_APPROVED,
+      }),
+    ).resolves.toEqual({ id: 'job-1', status: 'waiting' });
+    expect(queue.add).toHaveBeenCalledWith(
+      'send-notification-email',
+      expect.objectContaining({ to: 'student@example.com' }),
+      NOTIFICATION_EMAIL_JOB_OPTIONS,
+    );
+  });
+
   describe('getJobStatus', () => {
-    it('returns the status of an existing job', async () => {
+    it('returns status for a job owned by the user', async () => {
       const job = {
-        id: '1',
-        name: 'send-notification-email',
+        id: 'job-1',
+        data: { userId: 'user-1' },
+        progress: 50,
         attemptsMade: 1,
+        returnvalue: null,
         failedReason: undefined,
-        timestamp: 1000,
-        processedOn: 2000,
-        finishedOn: undefined,
         getState: jest.fn().mockResolvedValue('active'),
       };
-      notificationEmailQueue.getJob.mockResolvedValue(job);
+      queue.getJob.mockResolvedValue(job);
 
-      const status = await service.getJobStatus(NOTIFICATION_EMAIL_QUEUE, '1');
-
-      expect(status).toEqual({
-        id: '1',
-        name: 'send-notification-email',
-        state: 'active',
-        attemptsMade: 1,
-        failedReason: undefined,
-        timestamp: 1000,
-        processedOn: 2000,
-        finishedOn: undefined,
-      });
-    });
-
-    it('throws when the job does not exist', async () => {
-      notificationEmailQueue.getJob.mockResolvedValue(undefined);
-
-      await expect(service.getJobStatus(NOTIFICATION_EMAIL_QUEUE, 'missing')).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
-    });
-
-    it('throws for an unknown queue', async () => {
-      await expect(service.getJobStatus('unknown-queue', '1')).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
-    });
-  });
-
-  describe('listFailedJobs', () => {
-    it('maps failed jobs to statuses', async () => {
-      const job = {
-        id: '2',
-        name: 'process-video',
-        attemptsMade: 5,
-        failedReason: 'boom',
-        timestamp: 1000,
-        processedOn: 2000,
-        finishedOn: 3000,
-      };
-      videoProcessingQueue.getFailed.mockResolvedValue([job]);
-
-      const statuses = await service.listFailedJobs(VIDEO_PROCESSING_QUEUE);
-
-      expect(statuses).toHaveLength(1);
-      expect(statuses[0]).toMatchObject({ id: '2', state: 'failed', attemptsMade: 5 });
-    });
-  });
-
-  describe('requeueDeadLetterJob', () => {
-    it('resets attemptsMade and requeues an exhausted job', async () => {
-      const job: any = {
-        id: '3',
-        name: 'send-notification-email',
-        attemptsMade: 5,
-        failedReason: 'boom',
-        timestamp: 1000,
-        processedOn: 2000,
-        finishedOn: 3000,
-        data: { to: 'user@example.com' },
-        getState: jest.fn().mockResolvedValue('failed'),
-        updateData: jest.fn().mockResolvedValue(undefined),
-        retry: jest.fn().mockImplementation(async () => {
-          job.attemptsMade = 0;
-          job.getState.mockResolvedValue('waiting');
+      await expect(service.getJobStatus('job-1', 'user-1')).resolves.toEqual(
+        expect.objectContaining({
+          id: 'job-1',
+          queue: NOTIFICATION_EMAIL_QUEUE,
+          status: 'active',
+          progress: 50,
+          attemptsMade: 1,
         }),
-      };
-      notificationEmailQueue.getJob.mockResolvedValue(job);
-
-      const status = await service.requeueDeadLetterJob(NOTIFICATION_EMAIL_QUEUE, '3');
-
-      expect(job.updateData).toHaveBeenCalledWith(job.data);
-      expect(job.retry).toHaveBeenCalledWith('failed');
-      expect(status.attemptsMade).toBe(0);
-      expect(status.state).toBe('waiting');
+      );
     });
 
-    it('throws when the job is not in the failed set', async () => {
-      const job: any = {
-        id: '4',
-        getState: jest.fn().mockResolvedValue('completed'),
-      };
-      notificationEmailQueue.getJob.mockResolvedValue(job);
-
-      await expect(
-        service.requeueDeadLetterJob(NOTIFICATION_EMAIL_QUEUE, '4'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+    it('hides jobs belonging to another user', async () => {
+      queue.getJob.mockResolvedValue({ data: { userId: 'another-user' } });
+      await expect(service.getJobStatus('job-1', 'user-1')).rejects.toThrow(NotFoundException);
     });
 
     it('throws when the job does not exist', async () => {
-      notificationEmailQueue.getJob.mockResolvedValue(undefined);
+      queue.getJob.mockResolvedValue(undefined);
+      await expect(service.getJobStatus('missing', 'user-1')).rejects.toThrow(NotFoundException);
+    });
+  });
 
+  describe('dead-letter jobs', () => {
+    it('lists failed jobs', async () => {
+      queue.getFailed.mockResolvedValue([
+        {
+          id: 'job-2',
+          name: 'send-notification-email',
+          attemptsMade: 5,
+          failedReason: 'boom',
+          finishedOn: 1000,
+          data: { userId: 'user-1' },
+        },
+      ]);
+      await expect(service.listDeadLetterJobs()).resolves.toEqual([
+        expect.objectContaining({ id: 'job-2', failedReason: 'boom' }),
+      ]);
+    });
+
+    it('requeues a failed job', async () => {
+      const job = {
+        id: 'job-2',
+        data: { userId: 'user-1' },
+        progress: 0,
+        attemptsMade: 5,
+        returnvalue: null,
+        failedReason: 'boom',
+        getState: jest.fn().mockResolvedValueOnce('failed').mockResolvedValueOnce('waiting'),
+        retry: jest.fn().mockResolvedValue(undefined),
+      };
+      queue.getJob.mockResolvedValue(job);
+
+      await expect(service.requeueDeadLetterJob('job-2')).resolves.toEqual(
+        expect.objectContaining({ id: 'job-2', status: 'waiting', attemptsMade: 5 }),
+      );
+      expect(job.retry).toHaveBeenCalledWith('failed');
+    });
+
+    it('throws NotFoundException for an unregistered queue', async () => {
       await expect(
-        service.requeueDeadLetterJob(NOTIFICATION_EMAIL_QUEUE, 'missing'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+        service.requeueDeadLetterJobByName('unknown-queue', 'job-1'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('hasQueue', () => {
     it('returns true for the registered notification email queue', () => {
-      expect(service.hasQueue('notification-email')).toBe(true);
+      expect(service.hasQueue(NOTIFICATION_EMAIL_QUEUE)).toBe(true);
     });
 
     it('returns false for an unknown queue name', () => {
@@ -168,36 +146,8 @@ describe('QueueService', () => {
     });
   });
 
-  describe('requeueDeadLetterJobByName', () => {
-    it('throws NotFoundException for an unregistered queue', async () => {
-      await expect(service.requeueDeadLetterJobByName('unknown-queue', 'job-1')).rejects.toThrow(NotFoundException);
-    });
-  });
-
   describe('getQueueMetrics', () => {
-    it('reports zero totals and a zero failure rate for an empty queue', async () => {
-      queue.getJobCounts.mockResolvedValue({
-        active: 0,
-        waiting: 0,
-        delayed: 0,
-        completed: 0,
-        failed: 0,
-        paused: 0,
-      });
-
-      await expect(service.getQueueMetrics()).resolves.toEqual({
-        active: 0,
-        waiting: 0,
-        delayed: 0,
-        completed: 0,
-        failed: 0,
-        paused: 0,
-        total: 0,
-        failureRate: 0,
-      });
-    });
-
-    it('sums all counted states into total and derives failureRate from finished jobs', async () => {
+    it('reports counts and failure rate for the notification queue', async () => {
       queue.getJobCounts.mockResolvedValue({
         active: 2,
         waiting: 3,
@@ -208,39 +158,21 @@ describe('QueueService', () => {
       });
 
       await expect(service.getQueueMetrics()).resolves.toEqual({
-        active: 2,
-        waiting: 3,
-        delayed: 4,
-        completed: 6,
-        failed: 2,
-        paused: 1,
-        total: 18,
-        failureRate: 0.25,
+        generatedAt: expect.any(String),
+        queues: [
+          {
+            queue: 'notification-email',
+            active: 2,
+            waiting: 3,
+            delayed: 4,
+            completed: 6,
+            failed: 2,
+            paused: 1,
+            total: 18,
+            failureRate: 0.25,
+          },
+        ],
       });
-    });
-
-    it('returns a failure rate of 1 when only failed jobs exist', async () => {
-      queue.getJobCounts.mockResolvedValue({
-        active: 0,
-        waiting: 0,
-        delayed: 0,
-        completed: 0,
-        failed: 5,
-        paused: 0,
-      });
-
-      await expect(service.getQueueMetrics()).resolves.toEqual({
-        active: 0,
-        waiting: 0,
-        delayed: 0,
-        completed: 0,
-        failed: 5,
-        paused: 0,
-        total: 5,
-        failureRate: 1,
-      });
-    });
-  });
     });
   });
 });

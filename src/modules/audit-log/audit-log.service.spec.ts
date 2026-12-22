@@ -105,12 +105,13 @@ describe('AuditLogService', () => {
         .mockResolvedValueOnce(firstBatch)
         .mockResolvedValueOnce(secondBatch);
 
-      const csv = await service.exportAuditLogCsv({});
+      const { csv, rowCount } = await service.exportAuditLogCsv({});
       const lines = csv.split('\n');
 
       const headerLines = lines.filter((line) => line.startsWith('createdAt,'));
       expect(headerLines).toHaveLength(1);
       expect(lines).toHaveLength(1 + batchSize + secondBatch.length);
+      expect(rowCount).toBe(batchSize + secondBatch.length);
       expect(prisma.adminAuditLog.findMany).toHaveBeenCalledTimes(2);
     });
   });

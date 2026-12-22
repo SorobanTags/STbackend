@@ -131,7 +131,8 @@ describe('CacheService', () => {
       config = {
         get: jest.fn().mockReturnValue(undefined),
       };
-      service = new CacheService(redis as any, config as unknown as ConfigService);
+      service = new CacheService(config as unknown as ConfigService);
+      (service as any).redis = redis;
       (service as any).logger = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
     });
 
@@ -175,6 +176,5 @@ describe('CacheService', () => {
       expect(warnMessage).toContain('ns');
       expect(warnMessage).toContain('0');
     });
-  });
   });
 });

@@ -25,7 +25,7 @@ describe('QueueController', () => {
   });
 
   describe('RolesGuard – admin-only endpoints require ADMIN role', () => {
-    function makeContext(role: UserRole): ExecutionContext {
+    function makeContext(role: UserRole, handler: Function): ExecutionContext {
       return {
         switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
         getHandler: () => handler,
@@ -46,12 +46,12 @@ describe('QueueController', () => {
       QueueController.prototype.requeueDeadLetterJob,
     ]) {
       it(`${handler.name} – non-admin role is rejected`, () => {
-        const ctx = makeContext(UserRole.STUDENT);
+        const ctx = makeContext(UserRole.STUDENT, handler);
         expect(guard.canActivate(ctx)).toBe(false);
       });
 
       it(`${handler.name} – ADMIN role is allowed`, () => {
-        const ctx = makeContext(UserRole.ADMIN);
+        const ctx = makeContext(UserRole.ADMIN, handler);
         expect(guard.canActivate(ctx)).toBe(true);
       });
 

@@ -165,7 +165,9 @@ describe('ReviewsService — enrollment-gated create (Issue #50)', () => {
       count: jest.fn(),
       aggregate: jest.fn().mockResolvedValue({ _avg: { rating: 4 }, _count: { _all: 1 } }),
     },
-    $transaction: jest.fn(),
+    $transaction: jest.fn((arg: any) =>
+      typeof arg === 'function' ? arg(mockPrisma) : Promise.all(arg),
+    ),
   };
 
   const mockEnrollments = { isEnrolled: jest.fn() };

@@ -10,6 +10,13 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
+import { retry } from '../resilience/retry';
+import {
+  StellarErrorCode,
+  StellarIntegrationError,
+  classifyStellarError,
+  isRetryableStellarError,
+} from './stellar-errors';
 
 /**
  * StellarService
@@ -79,33 +86,39 @@ export class StellarService implements OnModuleInit {
   getContractId(): string              { return this.contractId; }
 
   /**
-   * Execute an RPC operation with retry-with-backoff.
+   * Execute an RPC operation with retry-with-backoff (#247, #248).
    *
-   * Retries up to `maxAttempts` times with exponential backoff. On exhausted
-   * retries the last error is rethrown so callers (e.g. certificate issuance)
-   * can persist a PENDING/FAILED state instead of failing silently.
+   * Transient failures (network, timeouts, 429/5xx, unrecognised RPC errors)
+   * are retried up to `maxAttempts` times with exponential backoff; contract
+   * errors, invalid requests and out-of-range ledgers fail at once. Whatever
+   * is finally thrown is a StellarIntegrationError carrying a code, whether it
+   * is retryable, and the original RPC message.
    */
   private async withRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
-    let lastError: any;
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
-      try {
-        return await fn();
-      } catch (error) {
-        lastError = error;
-        if (attempt < this.maxAttempts) {
-          const delay = this.baseRetryDelayMs * 2 ** (attempt - 1);
-          this.logger.warn(
-            `${label} failed (attempt ${attempt}/${this.maxAttempts}), retrying in ${delay}ms: ${error?.message}`,
-          );
-          await new Promise((resolve) => setTimeout(resolve, delay));
-        } else {
-          this.logger.error(
-            `${label} failed after ${this.maxAttempts} attempts: ${error?.message}`,
-          );
-        }
-      }
+    let attempts = 0;
+    try {
+      return await retry(
+        () => {
+          attempts++;
+          return fn();
+        },
+        {
+          label,
+          attempts: this.maxAttempts,
+          baseDelayMs: this.baseRetryDelayMs,
+          maxDelayMs: this.baseRetryDelayMs * 2 ** (this.maxAttempts - 1),
+          jitter: false,
+          retryOn: isRetryableStellarError,
+          logger: this.logger,
+        },
+      );
+    } catch (error) {
+      const failure = classifyStellarError(error, label, attempts);
+      this.logger.error(
+        `${label} failed after ${attempts} attempt(s) [${failure.code}]: ${failure.message}`,
+      );
+      throw failure;
     }
-    throw lastError;
   }
 
   async getLatestLedger(): Promise<number> {
@@ -174,67 +187,91 @@ export class StellarService implements OnModuleInit {
         this.rpcClient.simulateTransaction(tx),
       );
       if (SorobanRpc.Api.isSimulationError(simulation)) {
-        throw new Error(`Simulation error: ${simulation.error}`);
+        // "Error(Contract, #N)" becomes CONTRACT_ERROR with contractErrorCode N
+        throw classifyStellarError(new Error(`Simulation error: ${simulation.error}`), `simulateCall(${method})`);
       }
       if (SorobanRpc.Api.isSimulationSuccess(simulation) && simulation.result) {
         return scValToNative(simulation.result.retval);
       }
       return null;
     } catch (error) {
-      this.logger.error(
-        `simulateCall(${method}) failed`,
-        error instanceof Error ? error.message : String(error),
-      );
-      throw error;
+      const failure = classifyStellarError(error, `simulateCall(${method})`);
+      this.logger.error(`simulateCall(${method}) failed [${failure.code}]: ${failure.message}`);
+      throw failure;
+    }
+  }
+
+  /**
+   * Turns a read-only check into a definite yes/no, or throws when the chain
+   * couldn't be asked (#247). Previously every failure became `false`, so an
+   * RPC outage reported valid certificates as missing.
+   *
+   *  - the contract answered → its answer;
+   *  - the contract rejected the call (CONTRACT_ERROR) or the input is invalid
+   *    (INVALID_REQUEST, e.g. a malformed address) → false;
+   *  - anything else (RPC down, timeout, rate limit, unknown) → throws.
+   */
+  private async definiteCheck(label: string, call: () => Promise<unknown>): Promise<boolean> {
+    try {
+      return Boolean(await call());
+    } catch (error) {
+      const failure = classifyStellarError(error, label);
+      if (failure.code === StellarErrorCode.CONTRACT_ERROR || failure.code === StellarErrorCode.INVALID_REQUEST) {
+        return false;
+      }
+      throw failure;
     }
   }
 
   /** Check on-chain whether a student is enrolled in a course */
   async isEnrolledOnChain(studentAddress: string, courseId: string): Promise<boolean> {
-    try {
+    return this.definiteCheck('isEnrolledOnChain', async () => {
       const { nativeToScVal, Address } = await import('@stellar/stellar-sdk');
-      const result = await this.simulateCall('is_enrolled', [
-        new Address(studentAddress).toScVal(),
-        nativeToScVal(courseId, { type: 'string' }),
-      ]);
-      return Boolean(result);
-    } catch { return false; }
+      let address: xdr.ScVal;
+      try {
+        address = new Address(studentAddress).toScVal();
+      } catch (error) {
+        throw new StellarIntegrationError(StellarErrorCode.INVALID_REQUEST, `Invalid Stellar address: ${studentAddress}`, 'isEnrolledOnChain', {}, error);
+      }
+      return this.simulateCall('is_enrolled', [address, nativeToScVal(courseId, { type: 'string' })]);
+    });
   }
 
   /** Verify a certificate on-chain */
   async verifyCertificateOnChain(certificateId: string): Promise<boolean> {
-    try {
+    return this.definiteCheck('verifyCertificateOnChain', async () => {
       const { nativeToScVal } = await import('@stellar/stellar-sdk');
-      const result = await this.simulateCall('verify_certificate', [
-        nativeToScVal(certificateId, { type: 'string' }),
-      ]);
-      return Boolean(result);
-    } catch { return false; }
+      return this.simulateCall('verify_certificate', [nativeToScVal(certificateId, { type: 'string' })]);
+    });
   }
 
   /**
    * Look up a submitted transaction by hash and report whether it succeeded.
    * Used to confirm an admin-submitted refund (or other) transaction actually
    * landed on-chain before the backend marks it as processed.
+   *
+   * A transaction the network doesn't know returns `{ status: 'NOT_FOUND',
+   * successful: false }`. When the RPC can't be reached this throws a
+   * StellarIntegrationError instead of returning null (#247): callers used to
+   * treat null as "nothing to check" and processed refunds unverified.
    */
   async getTransactionStatus(
     txHash: string,
-  ): Promise<{ status: string; successful: boolean } | null> {
-    try {
-      const result = await this.withRetry(`getTransactionStatus(${txHash})`, () =>
-        this.rpcClient.getTransaction(txHash),
+  ): Promise<{ status: string; successful: boolean }> {
+    if (!/^[0-9a-f]{64}$/i.test(txHash ?? '')) {
+      throw new StellarIntegrationError(
+        StellarErrorCode.INVALID_REQUEST,
+        `Invalid transaction hash: ${txHash}`,
+        'getTransactionStatus',
       );
-      return {
-        status: result.status,
-        successful: result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS,
-      };
-    } catch (error) {
-      this.logger.error(
-        `getTransactionStatus(${txHash}) failed`,
-        error instanceof Error ? error.message : String(error),
-      );
-      return null;
     }
+    const result = await this.withRetry(`getTransactionStatus(${txHash})`, () =>
+      this.rpcClient.getTransaction(txHash),
+    );
+    return {
+      status: result.status,
+      successful: result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS,
+    };
   }
 
   // ----------------------------------------------------------

@@ -416,7 +416,9 @@ export class LearningPathsService {
       summary: {
         totalCourses: courses.length,
         completedCount,
-        percentComplete: Math.round((completedCount / courses.length) * 100),
+        percentComplete: courses.length
+          ? Math.floor((completedCount * 100) / courses.length)
+          : 0,
         enrolledCount: courses.filter((c) => c.enrolled).length,
         nextAvailableCourseId: finalNextCourseId,
       },

@@ -1,5 +1,6 @@
 // top-courses.service.ts
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { addUtcDays } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { EnrollmentStatus } from '@prisma/client';
 import {
@@ -82,9 +83,7 @@ export class TopCoursesService {
   private resolveWindowStart(window: TopCoursesWindow): Date | undefined {
     const days = WINDOW_DAYS[window];
     if (days === null || days === undefined) return undefined;
-    const since = new Date();
-    since.setDate(since.getDate() - days);
-    return since;
+    return addUtcDays(new Date(), -days);
   }
 
   private async rankByEnrollments(since: Date | undefined, limit: number): Promise<RankedCourse[]> {

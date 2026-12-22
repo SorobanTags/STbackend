@@ -16,6 +16,9 @@ export class NotificationsService {
     private readonly config: ConfigService,
     private readonly queueService: QueueService,
   ) {
+    if (!this.config.get('SMTP_HOST')) {
+      this.logger.error('SMTP_HOST is not configured; email notifications will fail');
+    }
     this.transporter = nodemailer.createTransport({
       host: this.config.get('SMTP_HOST'),
       port: this.config.get<number>('SMTP_PORT', 587),
@@ -44,6 +47,7 @@ export class NotificationsService {
 
       const user = await this.prisma.user.findUnique({ where: { id: userId } });
       let emailJobId: string | undefined;
+      let emailError: string | undefined;
       if (user?.email && channelState.email) {
         try {
           const job = await this.queueService.enqueueNotificationEmail({
@@ -56,7 +60,11 @@ export class NotificationsService {
           });
           emailJobId = job.id;
         } catch (error) {
-          this.logger.error(`Failed to enqueue email for user ${userId}`, error.message);
+          emailError = error.message;
+          this.logger.error(
+            `Failed to enqueue email for user ${userId} (notification ${notification.id}): ${error.message}`,
+            error.stack,
+          );
         }
       }
 
@@ -64,9 +72,9 @@ export class NotificationsService {
         await this.sendPushNotification(userId, type, title, message, data);
       }
 
-      return { ...notification, emailJobId };
+      return { ...notification, emailJobId, ...(emailError ? { emailError } : {}) };
     } catch (error) {
-      this.logger.error(`Failed to notify user ${userId}`, error.message);
+      this.logger.error(`Failed to notify user ${userId}: ${error.message}`, error.stack);
     }
   }
 
@@ -275,7 +283,7 @@ export class NotificationsService {
       }
 
       try {
-        await this.transporter.sendMail({
+        await this.deliver({
           from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
           to: recipient,
           subject: 'Your daily SorobanLard digest',
@@ -288,7 +296,7 @@ export class NotificationsService {
         });
         this.logger.log(`Digest email sent to ${recipient}`);
       } catch (error) {
-        this.logger.error(`Digest email failed for ${recipient}`, error.message);
+        this.logger.error(`Digest email failed for ${recipient}: ${error.message}`, error.stack);
       }
     }
   }
@@ -302,7 +310,7 @@ export class NotificationsService {
   ): Promise<boolean> {
     const platformName = this.config.get('PLATFORM_NAME', 'SorobanLard');
     try {
-      await this.transporter.sendMail({
+      await this.deliver({
         from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
         to,
         subject: `🧾 ${platformName} — Invoice #${invoiceNumber}`,
@@ -325,7 +333,7 @@ export class NotificationsService {
       });
       return true;
     } catch (error) {
-      this.logger.error(`Invoice email failed to ${to}`, error.message);
+      this.logger.error(`Invoice email failed to ${to}: ${error.message}`, error.stack);
       return false;
     }
   }
@@ -374,7 +382,7 @@ export class NotificationsService {
 
         this.logger.log(`Push delivered for ${userId} via ${tokenEntry.platform ?? 'mobile'}`);
       } catch (error) {
-        this.logger.error(`Push delivery failed for ${userId}`, error.message);
+        this.logger.error(`Push delivery failed for ${userId}: ${error.message}`, error.stack);
       }
     }
   }
@@ -455,6 +463,14 @@ export class NotificationsService {
     `;
   }
 
+  /** Sends mail, treating recipients refused by the SMTP server as a failure. */
+  private async deliver(options: nodemailer.SendMailOptions): Promise<void> {
+    const info = await this.transporter.sendMail(options);
+    if (info?.rejected?.length) {
+      throw new Error(`SMTP server rejected ${info.rejected.length} recipient(s)`);
+    }
+  }
+
   private async sendEmail(
     to: string,
     subject: string,
@@ -482,7 +498,7 @@ export class NotificationsService {
       PAYOUT_SCHEDULED: '📅',
     };
 
-    await this.transporter.sendMail({
+    await this.deliver({
         from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
         to,
         subject: `${emoji[type] ?? '📬'} ${platformName} — ${subject}`,

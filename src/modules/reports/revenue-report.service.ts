@@ -1,5 +1,6 @@
 // revenue-report.service.ts — issue #62: platform + per-instructor revenue reports
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RevenueReportQueryDto } from './dto/revenue-report-query.dto';
 import { EnrollmentStatus } from '@prisma/client';
@@ -55,7 +56,7 @@ export class RevenueReportService {
       status: { not: EnrollmentStatus.REFUNDED },
     };
     if (startDate && endDate) {
-      where.enrolledAt = { gte: new Date(startDate), lte: new Date(endDate) };
+      where.enrolledAt = { gte: new Date(startDate), lte: parseRangeEnd(endDate) };
     }
     if (courseId) where.courseId = courseId;
     if (instructorAddress) where.course = { instructorAddress };

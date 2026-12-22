@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { addUtcDays } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -339,9 +340,7 @@ export class ReferralsService {
   // ----------------------------------------------------------
 
   private expiryDate(days: number): Date {
-    const date = new Date();
-    date.setDate(date.getDate() + days);
-    return date;
+    return addUtcDays(new Date(), days);
   }
 
   private async generateUniqueCode(): Promise<string> {

@@ -3,6 +3,7 @@ import {
   Injectable, NotFoundException, ForbiddenException,
   ConflictException, BadRequestException, Logger,
 } from '@nestjs/common';
+import { addUtcDays } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StellarService } from '../../common/stellar/stellar.service';
 import { RefundStatus, EnrollmentStatus, UserRole } from '@prisma/client';
@@ -61,8 +62,7 @@ export class RefundsService {
       throw new ConflictException('A refund request is already in progress for this enrollment');
     }
 
-    const windowEnd = new Date(enrollment.enrolledAt);
-    windowEnd.setDate(windowEnd.getDate() + REFUND_ELIGIBILITY_WINDOW_DAYS);
+    const windowEnd = addUtcDays(enrollment.enrolledAt, REFUND_ELIGIBILITY_WINDOW_DAYS);
     if (new Date() > windowEnd) {
       throw new BadRequestException(
         `Refund eligibility window (${REFUND_ELIGIBILITY_WINDOW_DAYS} days from enrollment) has expired`,

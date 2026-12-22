@@ -1492,6 +1492,12 @@ model CourseTag {
 // ============================================================
 
 enum AuditAction {
+  // Authentication and authorization
+  AUTH_LOGIN_SUCCEEDED
+  AUTH_LOGIN_FAILED
+  AUTHORIZATION_DENIED
+  ADMIN_ACTION_FAILED
+
   // User management
   USER_BANNED
   USER_UNBANNED
@@ -1546,6 +1552,9 @@ enum AuditAction {
 }
 
 enum AuditTargetType {
+  AUTHENTICATION
+  AUTHORIZATION
+  ADMIN_ACTION
   USER
   COURSE
   KYC_SUBMISSION
@@ -1557,6 +1566,12 @@ enum AuditTargetType {
   TAG
 }
 
+enum AuditOutcome {
+  SUCCESS
+  FAILURE
+  DENIED
+}
+
 model AdminAuditLog {
   id         String          @id @default(uuid())
   actorId    String          // The admin who performed the action
@@ -1565,6 +1580,8 @@ model AdminAuditLog {
   targetId   String          // ID of the entity acted upon
   metadata   Json?           // Extra context: old/new values, notes, etc.
   ipAddress  String?         // Request IP for compliance tracing
+  outcome    AuditOutcome    @default(SUCCESS)
+  correlationId String?
   createdAt  DateTime        @default(now()) // Intentionally no updatedAt — entries are immutable
 
   // Relations

@@ -1,5 +1,5 @@
 import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
-import { AuditAction, AuditTargetType } from '@prisma/client';
+import { AuditAction, AuditOutcome, AuditTargetType } from '@prisma/client';
 
 export class CreateAuditLogDto {
   @IsNotEmpty()
@@ -21,4 +21,12 @@ export class CreateAuditLogDto {
   @IsOptional()
   @IsString()
   ipAddress?: string;
+
+  @IsOptional()
+  @IsEnum(AuditOutcome)
+  outcome?: AuditOutcome;
+
+  @IsOptional()
+  @IsString()
+  correlationId?: string;
 }

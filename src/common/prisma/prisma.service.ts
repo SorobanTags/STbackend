@@ -38,7 +38,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   constructor() {
     const url = configuredDatabaseUrl();
-    super(url ? { datasources: { db: { url } } } : {});
+    super(
+      url
+        ? {
+            datasources: { db: { url } },
+            log: [{ emit: 'event', level: 'query' }],
+          }
+        : { log: [{ emit: 'event', level: 'query' }] },
+    );
+
+    const thresholdMs = Number(process.env.PRISMA_SLOW_QUERY_THRESHOLD_MS ?? '200');
+    const effectiveThreshold =
+      Number.isFinite(thresholdMs) && thresholdMs > 0 ? thresholdMs : 200;
+
+    (this as unknown as { $on: (event: string, cb: (e: { duration: number; query: string }) => void) => void }).$on(
+      'query',
+      (event) => {
+        if (event.duration >= effectiveThreshold) {
+          this.logger.warn(
+            `Slow Prisma query (${event.duration}ms >= ${effectiveThreshold}ms): ${event.query.slice(0, 200)}`,
+          );
+        }
+      },
+    );
   }
 
   async onModuleInit() {

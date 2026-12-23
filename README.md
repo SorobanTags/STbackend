@@ -93,10 +93,13 @@ See [docs/API_VERSIONING.md](docs/API_VERSIONING.md) for the versioning and depr
 
 ### Auth
 
+See the [API authentication guide](docs/API_AUTHENTICATION.md) for CAPTCHA, Stellar signatures, token rotation and session management.
+
 | Method | Path                       | Description                                                                          |
 | ------ | -------------------------- | ------------------------------------------------------------------------------------ |
-| `GET`  | `/auth/nonce?address=G...` | Get challenge nonce                                                                  |
+| `GET`  | `/auth/nonce?address=G...` | Get a single-use nonce. Send the CAPTCHA response in `x-captcha-token`. |
 | `POST` | `/auth/login`              | Submit signed nonce, receive JWT. Pass `role: INSTRUCTOR` to register as instructor. |
+| `POST` | `/auth/refresh` | Exchange a refresh token for a new token pair. |
 
 ### Users
 
@@ -341,6 +344,10 @@ Prisma client, applies migrations to a disposable PostgreSQL service, and
 checks the migration history against `prisma/schema.prisma`.
 
 ---
+
+## Backup and recovery
+
+Follow the [backup and restore runbook](docs/BACKUP_AND_RESTORE.md) for PostgreSQL recovery, selective restores and rollback. See [database backup verification](docs/DATABASE_BACKUP_VERIFICATION.md) for the scheduled scratch restore.
 
 ## Production Checklist
 

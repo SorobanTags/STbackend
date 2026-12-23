@@ -1,0 +1,31 @@
+-- Add missing foreign key indexes across all Prisma models (Issue #243)
+
+CREATE INDEX IF NOT EXISTS "courses_instructorAddress_idx" ON "courses"("instructorAddress");
+CREATE INDEX IF NOT EXISTS "course_modules_courseId_idx" ON "course_modules"("courseId");
+CREATE INDEX IF NOT EXISTS "lessons_moduleId_idx" ON "lessons"("moduleId");
+CREATE INDEX IF NOT EXISTS "assignment_submissions_studentId_idx" ON "assignment_submissions"("studentId");
+CREATE INDEX IF NOT EXISTS "enrollments_courseId_idx" ON "enrollments"("courseId");
+CREATE INDEX IF NOT EXISTS "enrollment_lesson_unlocks_lessonId_idx" ON "enrollment_lesson_unlocks"("lessonId");
+CREATE INDEX IF NOT EXISTS "wishlist_items_courseId_idx" ON "wishlist_items"("courseId");
+CREATE INDEX IF NOT EXISTS "lesson_progress_lessonId_idx" ON "lesson_progress"("lessonId");
+CREATE INDEX IF NOT EXISTS "certificates_studentId_idx" ON "certificates"("studentId");
+CREATE INDEX IF NOT EXISTS "certificates_courseId_idx" ON "certificates"("courseId");
+CREATE INDEX IF NOT EXISTS "exam_attempts_studentId_idx" ON "exam_attempts"("studentId");
+CREATE INDEX IF NOT EXISTS "payouts_scheduleId_idx" ON "payouts"("scheduleId");
+CREATE INDEX IF NOT EXISTS "coupons_createdById_idx" ON "coupons"("createdById");
+CREATE INDEX IF NOT EXISTS "coupons_courseId_idx" ON "coupons"("courseId");
+CREATE INDEX IF NOT EXISTS "coupon_redemptions_userId_idx" ON "coupon_redemptions"("userId");
+CREATE INDEX IF NOT EXISTS "disputes_resolvedById_idx" ON "disputes"("resolvedById");
+CREATE INDEX IF NOT EXISTS "kyc_submissions_reviewedById_idx" ON "kyc_submissions"("reviewedById");
+CREATE INDEX IF NOT EXISTS "abuse_reports_resolvedById_idx" ON "abuse_reports"("resolvedById");
+CREATE INDEX IF NOT EXISTS "course_reviews_studentId_idx" ON "course_reviews"("studentId");
+CREATE INDEX IF NOT EXISTS "student_badges_badgeId_idx" ON "student_badges"("badgeId");
+CREATE INDEX IF NOT EXISTS "questions_authorId_idx" ON "questions"("authorId");
+CREATE INDEX IF NOT EXISTS "answers_authorId_idx" ON "answers"("authorId");
+CREATE INDEX IF NOT EXISTS "enrollment_fraud_flags_reviewedById_idx" ON "enrollment_fraud_flags"("reviewedById");
+CREATE INDEX IF NOT EXISTS "bundle_courses_courseId_idx" ON "bundle_courses"("courseId");
+CREATE INDEX IF NOT EXISTS "bundle_enrollments_studentId_idx" ON "bundle_enrollments"("studentId");
+CREATE INDEX IF NOT EXISTS "invoices_studentId_idx" ON "invoices"("studentId");
+CREATE INDEX IF NOT EXISTS "invoices_courseId_idx" ON "invoices"("courseId");
+CREATE INDEX IF NOT EXISTS "referrals_referralCodeId_idx" ON "referrals"("referralCodeId");
+CREATE INDEX IF NOT EXISTS "leaderboard_snapshots_courseId_idx" ON "leaderboard_snapshots"("courseId");

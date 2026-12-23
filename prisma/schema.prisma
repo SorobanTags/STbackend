@@ -443,6 +443,7 @@ model Course {
   dripConfig    CourseDripConfig?
   backups       CourseBackup[]
   leaderboardSnapshots LeaderboardSnapshot[]
+  @@index([instructorAddress])
 
   @@map("courses")
 }
@@ -472,6 +473,7 @@ model CourseModule {
   // Relations
   course   Course   @relation(fields: [courseId], references: [id])
   lessons  Lesson[]
+  @@index([courseId])
 
   @@map("course_modules")
 }
@@ -502,6 +504,7 @@ model Lesson {
   questions   Question[]
   dripConfig  LessonDripConfig?
   dripUnlocks EnrollmentLessonUnlock[]
+  @@index([moduleId])
 
   @@map("lessons")
 }
@@ -597,6 +600,7 @@ model AssignmentSubmission {
 
   @@unique([assignmentId, studentId])
   @@index([status])
+  @@index([studentId])
   @@map("assignment_submissions")
 }
 
@@ -623,6 +627,7 @@ model Enrollment {
 
   @@unique([studentId, courseId])
   @@index([studentId, enrolledAt])
+  @@index([courseId])
   @@map("enrollments")
 }
 
@@ -669,6 +674,7 @@ model EnrollmentLessonUnlock {
   @@unique([enrollmentId, lessonId])
   @@index([enrollmentId])
   @@index([unlockAt])
+  @@index([lessonId])
   @@map("enrollment_lesson_unlocks")
 }
 
@@ -686,6 +692,7 @@ model WishlistItem {
 
   @@unique([studentId, courseId])
   @@index([studentId])
+  @@index([courseId])
   @@map("wishlist_items")
 }
 
@@ -704,6 +711,7 @@ model LessonProgress {
   lesson     Lesson     @relation(fields: [lessonId], references: [id])
 
   @@unique([enrollmentId, lessonId])
+  @@index([lessonId])
   @@map("lesson_progress")
 }
 
@@ -729,6 +737,8 @@ model Certificate {
   share     CertificateShare?
 
   @@index([revokedById])
+  @@index([studentId])
+  @@index([courseId])
   @@map("certificates")
 }
 
@@ -921,6 +931,7 @@ model ExamAttempt {
   student     User     @relation(fields: [studentId], references: [id])
 
   @@index([examId, studentId])
+  @@index([studentId])
   @@map("exam_attempts")
 }
 
@@ -988,6 +999,7 @@ model Payout {
 
   @@index([instructorId])
   @@index([status])
+  @@index([scheduleId])
   @@map("payouts")
 }
 
@@ -1014,6 +1026,8 @@ model Coupon {
   createdBy   User          @relation("CouponCreator", fields: [createdById], references: [id])
   course      Course?       @relation(fields: [courseId], references: [id])
   redemptions CouponRedemption[]
+  @@index([createdById])
+  @@index([courseId])
 
   @@map("coupons")
 }
@@ -1031,6 +1045,7 @@ model CouponRedemption {
   user   User   @relation("CouponRedemptions", fields: [userId], references: [id])
 
   @@unique([couponId, userId, courseId])
+  @@index([userId])
   @@map("coupon_redemptions")
 }
 
@@ -1058,6 +1073,7 @@ model Dispute {
 
   @@index([filedById])
   @@index([status])
+  @@index([resolvedById])
   @@map("disputes")
 }
 
@@ -1084,6 +1100,7 @@ model KycSubmission {
 
   @@index([instructorId])
   @@index([status])
+  @@index([reviewedById])
   @@map("kyc_submissions")
 }
 
@@ -1109,6 +1126,7 @@ model AbuseReport {
   @@index([targetType, targetId])
   @@index([status])
   @@index([reporterId])
+  @@index([resolvedById])
   @@map("abuse_reports")
 }
 
@@ -1127,6 +1145,7 @@ model CourseReview {
 
   @@unique([courseId, studentId])
   @@index([courseId])
+  @@index([studentId])
   @@map("course_reviews")
 }
 
@@ -1191,6 +1210,7 @@ model StudentBadge {
 
   @@unique([studentId, badgeId])
   @@index([studentId, awardedAt])
+  @@index([badgeId])
   @@map("student_badges")
 }
 
@@ -1209,6 +1229,7 @@ model Question {
   answers Answer[]
 
   @@index([lessonId])
+  @@index([authorId])
   @@map("questions")
 }
 
@@ -1226,6 +1247,7 @@ model Answer {
   author   User     @relation("AnswersGiven", fields: [authorId], references: [id])
 
   @@index([questionId])
+  @@index([authorId])
   @@map("answers")
 }
 
@@ -1273,6 +1295,7 @@ model EnrollmentFraudFlag {
   @@index([studentId])
   @@index([status])
   @@index([riskLevel])
+  @@index([reviewedById])
   @@map("enrollment_fraud_flags")
 }
 
@@ -1331,6 +1354,7 @@ model BundleCourse {
   course Course @relation(fields: [courseId], references: [id])
 
   @@unique([bundleId, courseId])
+  @@index([courseId])
   @@map("bundle_courses")
 }
 
@@ -1347,6 +1371,7 @@ model BundleEnrollment {
   student User   @relation(fields: [studentId], references: [id])
 
   @@unique([bundleId, studentId])
+  @@index([studentId])
   @@map("bundle_enrollments")
 }
 
@@ -1365,6 +1390,8 @@ model Invoice {
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
   student    User       @relation(fields: [studentId], references: [id])
   course     Course     @relation(fields: [courseId], references: [id])
+  @@index([studentId])
+  @@index([courseId])
 
   @@map("invoices")
 }
@@ -1410,6 +1437,7 @@ model Referral {
 
   @@index([referrerId])
   @@index([status])
+  @@index([referralCodeId])
   @@map("referrals")
 }
 
@@ -1841,6 +1869,7 @@ model LeaderboardSnapshot {
 
   @@index([scope, courseId])
   @@index([userId])
+  @@index([courseId])
   @@map("leaderboard_snapshots")
 }
 

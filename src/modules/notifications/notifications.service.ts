@@ -3,8 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
+import { SmsService } from './sms.service';
+import { SmsTemplateKey } from '@prisma/client';
+import { retry } from '../../common/resilience/retry';
 
 @Injectable()
 export class NotificationsService {
@@ -15,7 +18,11 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly queueService: QueueService,
+    private readonly smsService: SmsService,
   ) {
+    if (!this.config.get('SMTP_HOST')) {
+      this.logger.error('SMTP_HOST is not configured; email notifications will fail');
+    }
     this.transporter = nodemailer.createTransport({
       host: this.config.get('SMTP_HOST'),
       port: this.config.get<number>('SMTP_PORT', 587),
@@ -27,23 +34,50 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Create an in-app notification and fan it out to email and push.
+   *
+   * Pass `dedupeKey` when the trigger can fire more than once (e.g. replayed
+   * chain events). A repeat for the same user returns the stored notification
+   * without sending email or push again.
+   */
   async notifyUser(
     userId: string,
     type: NotificationType,
     title: string,
     message: string,
     data?: Record<string, any>,
+    dedupeKey?: string,
   ) {
     try {
-      const notification = await this.prisma.notification.create({
-        data: { userId, type, title, message, data: data ?? {} },
-      });
+      let notification;
+      try {
+        notification = await this.prisma.notification.create({
+          data: {
+            userId, type, title, message, data: data ?? {},
+            ...(dedupeKey ? { dedupeKey } : {}),
+          },
+        });
+      } catch (error) {
+        if (
+          dedupeKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          this.logger.debug(`Duplicate notification skipped: ${dedupeKey} for user ${userId}`);
+          return await this.prisma.notification.findUnique({
+            where: { userId_dedupeKey: { userId, dedupeKey } },
+          });
+        }
+        throw error;
+      }
 
       const preferences = await this.getPreferences(userId);
-      const channelState = preferences[type] ?? { email: true, push: true, inApp: true };
+      const channelState = preferences[type] ?? { email: true, push: true, inApp: true, sms: false };
 
       const user = await this.prisma.user.findUnique({ where: { id: userId } });
       let emailJobId: string | undefined;
+      let emailError: string | undefined;
       if (user?.email && channelState.email) {
         try {
           const job = await this.queueService.enqueueNotificationEmail({
@@ -56,7 +90,11 @@ export class NotificationsService {
           });
           emailJobId = job.id;
         } catch (error) {
-          this.logger.error(`Failed to enqueue email for user ${userId}`, error.message);
+          emailError = error.message;
+          this.logger.error(
+            `Failed to enqueue email for user ${userId} (notification ${notification.id}): ${error.message}`,
+            error.stack,
+          );
         }
       }
 
@@ -64,9 +102,46 @@ export class NotificationsService {
         await this.sendPushNotification(userId, type, title, message, data);
       }
 
-      return { ...notification, emailJobId };
+      // Issue #194: Send SMS when enabled in preferences and user has phone number
+      if (channelState.sms && user?.phoneNumber && user?.countryCode) {
+        try {
+          await this.sendNotificationSms(user, type, title, message);
+        } catch (error) {
+          this.logger.warn(`Failed to send SMS for user ${userId}:`, error.message);
+          // Don't throw — SMS is optional and shouldn't block other notifications
+        }
+      }
+
+      return { ...notification, emailJobId, ...(emailError ? { emailError } : {}) };
     } catch (error) {
-      this.logger.error(`Failed to notify user ${userId}`, error.message);
+      this.logger.error(`Failed to notify user ${userId}: ${error.message}`, error.stack);
+    }
+  }
+
+  /**
+   * Notify all admin users. Used for operational alerts such as exhausted
+   * payout retries. Failures are logged and swallowed so callers are never
+   * blocked by notification delivery problems.
+   */
+  async notifyAdmins(
+    type: NotificationType,
+    title: string,
+    message: string,
+    data?: Record<string, any>,
+  ) {
+    try {
+      const admins = await this.prisma.user.findMany({
+        where: { role: 'ADMIN' },
+        select: { id: true },
+      });
+
+      await Promise.all(
+        admins.map((admin) =>
+          this.notifyUser(admin.id, type, title, message, data),
+        ),
+      );
+    } catch (error) {
+      this.logger.error('Failed to notify admins', error.message);
     }
   }
 
@@ -202,12 +277,17 @@ export class NotificationsService {
     });
 
     return prefs.reduce((acc, pref) => {
-      acc[pref.type] = { email: pref.email, push: pref.push, inApp: pref.inApp };
+      acc[pref.type] = { 
+        email: pref.email, 
+        push: pref.push, 
+        inApp: pref.inApp,
+        sms: pref.sms ?? false, // Issue #194: Add SMS support
+      };
       return acc;
-    }, {} as Record<string, { email: boolean; push: boolean; inApp: boolean }>);
+    }, {} as Record<string, { email: boolean; push: boolean; inApp: boolean; sms: boolean }>);
   }
 
-  async updatePreference(userId: string, type: NotificationType, preferences: { email?: boolean; push?: boolean; inApp?: boolean }) {
+  async updatePreference(userId: string, type: NotificationType, preferences: { email?: boolean; push?: boolean; inApp?: boolean; sms?: boolean }) {
     this.assertValidNotificationType(type);
 
     await this.ensurePreferenceDefaults(userId);
@@ -218,6 +298,7 @@ export class NotificationsService {
         email: preferences.email ?? true,
         push: preferences.push ?? true,
         inApp: preferences.inApp ?? true,
+        sms: preferences.sms ?? false, // Issue #194: Add SMS support
       },
       create: {
         userId,
@@ -225,6 +306,7 @@ export class NotificationsService {
         email: preferences.email ?? true,
         push: preferences.push ?? true,
         inApp: preferences.inApp ?? true,
+        sms: preferences.sms ?? false, // Issue #194: Add SMS support
       },
     });
 
@@ -267,15 +349,10 @@ export class NotificationsService {
         continue;
       }
 
-      const html = this.renderDigestTemplate(entry.user.name ?? entry.user.email ?? 'there', unreadNotifications);
-      const recipient = entry.user.email;
-      if (!recipient) {
-        this.logger.warn(`Skipping digest for ${entry.userId}: no email address`);
-        continue;
-      }
+      const html = this.renderDigestTemplate(entry.user.name ?? entry
 
       try {
-        await this.transporter.sendMail({
+        await this.deliver({
           from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
           to: recipient,
           subject: 'Your daily SorobanLard digest',
@@ -288,7 +365,7 @@ export class NotificationsService {
         });
         this.logger.log(`Digest email sent to ${recipient}`);
       } catch (error) {
-        this.logger.error(`Digest email failed for ${recipient}`, error.message);
+        this.logger.error(`Digest email failed for ${recipient}: ${error.message}`, error.stack);
       }
     }
   }
@@ -302,7 +379,7 @@ export class NotificationsService {
   ): Promise<boolean> {
     const platformName = this.config.get('PLATFORM_NAME', 'SorobanLard');
     try {
-      await this.transporter.sendMail({
+      await this.deliver({
         from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
         to,
         subject: `🧾 ${platformName} — Invoice #${invoiceNumber}`,
@@ -325,7 +402,7 @@ export class NotificationsService {
       });
       return true;
     } catch (error) {
-      this.logger.error(`Invoice email failed to ${to}`, error.message);
+      this.logger.error(`Invoice email failed to ${to}: ${error.message}`, error.stack);
       return false;
     }
   }
@@ -355,26 +432,33 @@ export class NotificationsService {
 
     for (const tokenEntry of tokens) {
       try {
-        const response = await fetch(fcmUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `key=${serverKey}`,
-            'Content-Type': 'application/json',
+        // FCM asks clients to retry 429/5xx with backoff and Retry-After (#248).
+        await retry(
+          async () => {
+            const response = await fetch(fcmUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `key=${serverKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                to: tokenEntry.token,
+                notification: payload.notification,
+                data: payload.data,
+              }),
+            });
+            if (!response.ok) {
+              throw Object.assign(new Error(`FCM returned ${response.status}`), {
+                response: { status: response.status, headers: response.headers },
+              });
+            }
           },
-          body: JSON.stringify({
-            to: tokenEntry.token,
-            notification: payload.notification,
-            data: payload.data,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`FCM returned ${response.status}`);
-        }
+          { label: 'fcm.send', attempts: 3, baseDelayMs: 500, maxDelayMs: 10_000, deadlineMs: 15_000, logger: this.logger },
+        );
 
         this.logger.log(`Push delivered for ${userId} via ${tokenEntry.platform ?? 'mobile'}`);
       } catch (error) {
-        this.logger.error(`Push delivery failed for ${userId}`, error.message);
+        this.logger.error(`Push delivery failed for ${userId}: ${error.message}`, error.stack);
       }
     }
   }
@@ -455,6 +539,14 @@ export class NotificationsService {
     `;
   }
 
+  /** Sends mail, treating recipients refused by the SMTP server as a failure. */
+  private async deliver(options: nodemailer.SendMailOptions): Promise<void> {
+    const info = await this.transporter.sendMail(options);
+    if (info?.rejected?.length) {
+      throw new Error(`SMTP server rejected ${info.rejected.length} recipient(s)`);
+    }
+  }
+
   private async sendEmail(
     to: string,
     subject: string,
@@ -482,7 +574,7 @@ export class NotificationsService {
       PAYOUT_SCHEDULED: '📅',
     };
 
-    await this.transporter.sendMail({
+    await this.deliver({
         from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
         to,
         subject: `${emoji[type] ?? '📬'} ${platformName} — ${subject}`,
@@ -500,3 +592,115 @@ export class NotificationsService {
     });
   }
 }
+
+  /**
+   * Issue #194: Sends an SMS notification based on the notification type.
+   * Maps notification types to appropriate SMS templates with context-specific data.
+   */
+  private async sendNotificationSms(
+    user: any, // Prisma User with phoneNumber, countryCode
+    type: NotificationType,
+    title: string,
+    message: string,
+  ): Promise<void> {
+    // Map notification types to SMS templates
+    const templateMapping: Record<NotificationType, { template: SmsTemplateKey; data: Record<string, string | number> } | null> = {
+      ENROLLMENT_CONFIRMED: {
+        template: 'ENROLLMENT_CONFIRMED',
+        data: { name: user.name ?? 'Student', courseTitle: title },
+      },
+      PAYMENT_RECEIVED: {
+        template: 'PAYMENT_RECEIVED',
+        data: { name: user.name ?? 'Student', amount: '(see email)', courseTitle: title },
+      },
+      ACCOUNT_VERIFICATION: {
+        template: 'ACCOUNT_VERIFICATION',
+        data: { name: user.name ?? 'User', code: '(see email)', minutes: '15' },
+      },
+      PASSWORD_RESET: {
+        template: 'PASSWORD_RESET',
+        data: { name: user.name ?? 'User', code: '(see email)', minutes: '30' },
+      },
+      // For other notification types, fall back to generic alert
+      COURSE_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your course "${title}" has been approved!` },
+      },
+      COURSE_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your course requires revision. Check your email for details.` },
+      },
+      COURSE_COMPLETED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Congratulations on completing "${title}"!` },
+      },
+      CERTIFICATE_ISSUED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your certificate for "${title}" is ready to download.` },
+      },
+      CERTIFICATE_REVOKED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Certificate notice: check your email for details.` },
+      },
+      ASSIGNMENT_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment for "${title}" has been approved!` },
+      },
+      ASSIGNMENT_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment requires revision. Please resubmit.` },
+      },
+      ASSIGNMENT_SUBMITTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your assignment for "${title}" has been submitted.` },
+      },
+      NEW_ENROLLMENT: {
+        template: 'GENERIC_ALERT',
+        data: { message: `New student enrolled in your course "${title}"!` },
+      },
+      DISPUTE_FILED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `A dispute has been filed. Check your email for details.` },
+      },
+      DISPUTE_RESOLVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your dispute has been resolved. Check your email.` },
+      },
+      KYC_APPROVED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your KYC verification has been approved.` },
+      },
+      KYC_REJECTED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your KYC verification requires attention. Check your email.` },
+      },
+      PAYOUT_PROCESSED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your payout has been processed. Check email for details.` },
+      },
+      PAYOUT_SCHEDULED: {
+        template: 'GENERIC_ALERT',
+        data: { message: `Your payout has been scheduled. You'll receive funds soon.` },
+      },
+    };
+
+    const mapping = templateMapping[type];
+    if (!mapping) {
+      this.logger.warn(`No SMS template mapping for notification type: ${type}`);
+      return;
+    }
+
+    try {
+      await this.smsService.sendSms({
+        phoneNumber: user.phoneNumber,
+        countryCode: user.countryCode,
+        userId: user.id,
+        templateKey: mapping.template,
+        templateData: mapping.data,
+      });
+      this.logger.debug(`SMS sent to ${user.phoneNumber} for notification type ${type}`);
+    } catch (error) {
+      this.logger.error(`SMS send failed for user ${user.id}:`, error.message);
+      throw error;
+    }
+  }

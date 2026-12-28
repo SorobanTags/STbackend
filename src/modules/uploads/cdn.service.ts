@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import * as crypto from 'crypto';
+import { retry } from '../../common/resilience/retry';
 
 export type CdnAssetVisibility = 'public' | 'private';
 
@@ -221,15 +222,20 @@ export class CdnService {
     try {
       const purgeUrl = this.config.get<string>('CDN_PURGE_URL');
       if (purgeUrl) {
-        await axios.post(
-          purgeUrl,
-          { paths: normalized },
-          {
-            timeout: 5000,
-            headers: {
-              Authorization: `Bearer ${this.config.get<string>('CDN_PURGE_TOKEN', '')}`,
-            },
-          },
+        // Purging is idempotent, so transient failures are retried (#248).
+        await retry(
+          () =>
+            axios.post(
+              purgeUrl,
+              { paths: normalized },
+              {
+                timeout: 5000,
+                headers: {
+                  Authorization: `Bearer ${this.config.get<string>('CDN_PURGE_TOKEN', '')}`,
+                },
+              },
+            ),
+          { label: 'cdn.purge', attempts: 3, baseDelayMs: 500, maxDelayMs: 4_000, logger: this.logger },
         );
       }
 

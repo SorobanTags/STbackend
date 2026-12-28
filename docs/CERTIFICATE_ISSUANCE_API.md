@@ -1,132 +1,54 @@
-# Certificate Issuance and On-Chain Verification
+# Certificate Issuance & Verification API
 
-This document explains the certificate lifecycle: how a certificate is issued,
-how the backend interacts with `StellarService`, what happens when the PDF or
-on-chain step fails, and the contract for the public verification/share
-endpoints.
+## Public certificate verification
 
-Related code:
+Third parties can verify a certificate by its id without authenticating.
 
-- `src/modules/certificates/certificates.service.ts` — issuance, verification, revocation
-- `src/modules/certificates/certificates.controller.ts` — protected and public certificate routes
-- `src/modules/certificates/certificate-share.controller.ts` — public share routes
-- `src/modules/certificates/certificate-share.service.ts` — share metadata and HTML
-- `src/modules/certificates/certificate-pdf.processor.ts` — BullMQ PDF worker
-- `src/common/stellar/stellar.service.ts` — `verifyCertificateOnChain()`, RPC simulation
-- `src/modules/events/events.service.ts` — `course_completed`, `certificate_issued`, `certificate_revoked` handlers
+### `GET /certificates/verify/:id`
 
----
+- **Authentication:** none (public endpoint)
+- **Rate limiting:** throttled per client IP using the same throttling configuration as other public endpoints (see `AuthSensitiveThrottle` / global throttler settings). Exceeding the limit returns `429 Too Many Requests`.
 
-## 1. Lifecycle at a glance
+#### Path parameters
 
-```
-Student reaches 100% progress
-        │
-        ▼
-Enrollment.status = COMPLETED        (lesson progress / course_completed event)
-        │
-        ▼
-Admin POST /api/v1/certificates       (requires ADMIN JWT)
-        │  ├── enrollment COMPLETED?
-        │  ├── certification exam passed? (if the course has one)
-        │  └── no existing certificate?
-        ▼
-Certificate row created (id = CERT-XXXXXXXXXXXX)
-PDF job queued in BullMQ (5 attempts, exponential backoff)
-Notification sent to student
-        │
-        ▼
-Admin/frontend wallet calls issue_certificate() on the Soroban contract
-        │  (the backend does NOT sign or submit this transaction)
-        ▼
-Admin PATCH /api/v1/certificates/:id/tx-hash
-        │
-        ▼
-Anyone GET /api/v1/certificates/verify/:id
-        ├── DB says revoked?            → invalid
-        └── simulate verify_certificate → valid / invalid
-```
+| Name | Type   | Description                |
+| ---- | ------ | -------------------------- |
+| `id` | string | The certificate identifier |
 
-> **Important:** the backend does not automatically submit an on-chain
-> transaction when progress reaches 100%. It creates and validates the
-> certificate record; the on-chain `issue_certificate()` call is signed by the
-> admin wallet (Freighter/secure signing service). The events poller only reacts
-> to the resulting chain events.
+#### Response `200 OK`
 
----
-
-## 2. Trigger conditions
-
-`CertificatesService.issue(adminId, studentId, courseId)` enforces all of the
-following before writing anything:
-
-| Condition | Failure response |
-|---|---|
-| An enrollment exists for `(studentId, courseId)` | `404 Not Found` — `Enrollment not found` |
-| `enrollment.status === COMPLETED` | `403 Forbidden` — `Student has not completed this course yet` |
-| The certification exam is passed, if the course has one | `403 Forbidden` — exam requirement message |
-| No certificate already exists for `(studentId, courseId)` | `403 Forbidden` — `Certificate already issued for this enrollment` |
-
-`ExamsService.hasPassedExam(studentId, courseId)` returns `true` when no
-certification exam is configured for the course.
-
-The course does **not** need to be `ACTIVE` at issuance time; the enrollment and
-exam checks are the source of truth.
-
----
-
-## 3. Endpoints
-
-All paths are prefixed with `/api/v1`.
-
-### 3.1 Issue a certificate — `POST /certificates` (ADMIN)
-
-Request:
+Returns only safe, non-private certificate data:
 
 ```json
 {
-  "studentId": "b3b7c1e2-1f3a-4f0e-9a1e-2d6a5c8f9e10",
-  "courseId": "0f6a9d4c-7e21-4a4b-8c3d-5e6f7a8b9c0d"
+  "id": "cert_123",
+  "status": "VALID",
+  "issuedAt": "2026-01-15T10:00:00.000Z",
+  "expiresAt": "2027-01-15T10:00:00.000Z",
+  "revokedAt": null,
+  "recipientName": "Jane Doe",
+  "courseTitle": "Intro to Backend Engineering"
 }
 ```
 
-Successful response (`201 Created`):
+`status` is one of `VALID`, `EXPIRED`, or `REVOKED`.
 
-```json
-{
-  "id": "CERT-1A2B3C4D5E6F",
-  "studentId": "b3b7c1e2-1f3a-4f0e-9a1e-2d6a5c8f9e10",
-  "courseId": "0f6a9d4c-7e21-4a4b-8c3d-5e6f7a8b9c0d",
-  "courseTitle": "Professional Tailoring",
-  "instructorAddress": "G...",
-  "txHash": null,
-  "pdfUrl": null,
-  "isRevoked": false,
-  "issuedAt": "2026-10-21T12:00:00.000Z",
-  "student": { "...": "..." },
-  "course": { "...": "..." },
-  "pdfStatus": "queued"
-}
-```
+#### Response `404 Not Found`
 
-The certificate ID is generated as
-`CERT-<12 uppercase hex characters>` from a UUID. It is the value used both in
-the database and as the on-chain `certificate_id`.
+Returned when no certificate exists for the given id. The response does not distinguish between unknown ids and ids the caller is not allowed to see.
 
-The response is returned as soon as the DB row and PDF job exist. PDF rendering
-is asynchronous.
+#### Response `429 Too Many Requests`
 
-### 3.2 Record the on-chain transaction — `PATCH /certificates/:id/tx-hash` (ADMIN)
+Returned when the per-IP rate limit for this endpoint is exceeded.
 
-Call this after the admin wallet successfully submits `issue_certificate()`.
+### Privacy guarantees
 
-Request:
+The public verification response never includes:
 
-```json
-{
-  "txHash": "64-character-hex-string"
-}
-```
+- user emails or other contact details
+- internal user, enrollment, or organization ids
+- fraud, payout, or payment internals
+- any other private account data
 
 Response (`200 OK`): the updated certificate row.
 
@@ -368,10 +290,22 @@ cached. Unknown tokens return `404`; revoked certificates return `410`.
 |---|---|---|
 | Enrollment not completed / exam not passed | No row created | Complete the requirements, retry `POST /certificates` |
 | Certificate already exists | Existing row unchanged | Use the existing certificate or revoke it first |
-| PDF queue unavailable | Certificate row exists, no PDF | Re-queue/redeploy the worker; job id is deterministic |
+| PDF queue unavailable | Request fails and the certificate row is removed | Restore the queue, then issue again |
 | PDF render fails after 5 attempts | Certificate row exists, `pdfUrl = null` | Fix worker/storage, re-queue the job |
 | Admin never calls `issue_certificate()` | Row exists with `txHash = null` | Verification returns invalid until the on-chain call succeeds |
 | On-chain tx succeeds but `tx-hash` update is missed | Row exists with no tx hash | Call `PATCH /:id/tx-hash`; verification still works via simulation |
 | On-chain call fails | Row may exist with no tx hash | Fix and resubmit; or revoke the DB record |
 | Revoked on-chain but DB not updated | Verification fails closed on-chain | Poller should apply `certificate_revoked`; otherwise update/revoke in DB |
 | RPC unavailable during verification | `valid: false` | Retry later; verification fails closed by design |
+
+### Privacy guarantees
+
+Only the certificate id, validity/revocation status, relevant timestamps, and minimal public metadata (recipient display name and course title) are exposed.
+
+The public verification response never includes:
+
+- user emails or other contact details
+- internal user, enrollment, or organization ids
+- fraud, payout, or payment internals
+- any other private account data
+

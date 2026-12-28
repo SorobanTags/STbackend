@@ -10,6 +10,7 @@ import { CertificatesService } from './certificates.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PublicRateLimit } from '../../common/decorators/public-rate-limit.decorator';
 import { UserRole } from '@prisma/client';
 
 import {
@@ -26,12 +27,14 @@ export class CertificatesController {
 
   /** Public — no auth needed. Anyone can verify a certificate by ID. */
   @Get('verify/:id')
+  @PublicRateLimit({ limit: 20 })
   @ApiOperation({ summary: 'Verify a certificate by ID (public, no auth required)' })
   verify(@Param('id') id: string) {
     return this.certificatesService.verify(id);
   }
 
   @Get(':id')
+  @PublicRateLimit({ limit: 20 })
   @ApiOperation({ summary: 'Get full certificate details by ID (public)' })
   findOne(@Param('id') id: string) {
     return this.certificatesService.findById(id);

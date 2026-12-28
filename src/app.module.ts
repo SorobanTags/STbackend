@@ -8,11 +8,13 @@ import { TerminusModule } from '@nestjs/terminus';
 import { PrismaModule }  from './common/prisma/prisma.module';
 import { StellarModule } from './common/stellar/stellar.module';
 import { CacheModule }   from './common/cache/cache.module';
+import { ApmModule }     from './common/apm/apm.module';
 import { QueueModule }   from './common/queue/queue.module';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 import { WebhookSignatureMiddleware } from './common/middleware/webhook-signature.middleware';
 import { RequestResponseLoggingMiddleware } from './common/middleware/request-response-logging.middleware';
 import { RoleThrottlerGuard } from './common/guards/role-throttler.guard';
+import { MetricsModule } from './common/metrics/metrics.module';
 import { validateEnv }   from './config/env.validation';
 
 import { AuthModule }         from './modules/auth/auth.module';
@@ -51,10 +53,18 @@ import { KycModule } from './modules/kyc/kyc.module';
 import { GraphQLApiModule } from './modules/graphql/graphql.module';
 import { BulkOperationsModule } from './modules/bulk-operations/bulk-operations.module';
 import { WebhooksModule } from './modules/webhooks/webhooks.module';
+import { ApiVersioningModule } from './common/versioning/api-versioning.module';
+import { FeatureFlagsModule } from './modules/feature-flags/feature-flags.module';
+import { DisputesModule } from './modules/disputes/disputes.module';
+import { CronMonitorModule } from './modules/cron-monitor/cron-monitor.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { CouponsModule } from './modules/coupons/coupons.module';
+import { InvoicesModule } from './modules/invoices/invoices.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env', validate: validateEnv }),
+    ApiVersioningModule,
 
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
@@ -67,12 +77,15 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
       ],
     }),
 
+    // Before other modules so request timing covers their middleware.
+    ApmModule,
     ScheduleModule.forRoot(),
     TerminusModule,
     PrismaModule,
     StellarModule,
     CacheModule,
     QueueModule,
+    MetricsModule,
 
     AuthModule,
     UsersModule,
@@ -110,6 +123,12 @@ import { WebhooksModule } from './modules/webhooks/webhooks.module';
     GraphQLApiModule,
     BulkOperationsModule,
     WebhooksModule,
+    FeatureFlagsModule,
+    DisputesModule,
+    CronMonitorModule,
+    BillingModule,
+    CouponsModule,
+    InvoicesModule,
   ],
   providers: [
     // Issue #72 — role-based throttling runs before every route's own guards

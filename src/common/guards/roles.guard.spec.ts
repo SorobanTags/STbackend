@@ -2,7 +2,7 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { Roles, RolesGuard } from './roles.guard';
-import { UserRole } from '../enums/user-role.enum';
+import { UserRole } from '@prisma/client';
 
 describe('RolesGuard', () => {
   let guard: RolesGuard;
@@ -29,7 +29,7 @@ describe('RolesGuard', () => {
   it('allows access when no roles metadata is present', () => {
     jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(undefined);
 
-    expect(guard.canActivate(createContext({ role: UserRole.USER }))).toBe(true);
+    expect(guard.canActivate(createContext({ role: UserRole.STUDENT }))).toBe(true);
   });
 
   it('allows access when the user role matches', () => {
@@ -45,7 +45,7 @@ describe('RolesGuard', () => {
       .spyOn(reflector, 'getAllAndOverride')
       .mockReturnValue([UserRole.ADMIN]);
 
-    expect(guard.canActivate(createContext({ role: UserRole.USER }))).toBe(false);
+    expect(guard.canActivate(createContext({ role: UserRole.STUDENT }))).toBe(false);
   });
 
   it('denies access when the user is missing', () => {

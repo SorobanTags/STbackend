@@ -305,15 +305,3 @@ describe('SmsService', () => {
     });
   });
 });
-
-      expect(mockPrisma.smsMessage.update).toHaveBeenCalledWith({
-        where: { id: 'sms-1' },
-        data: expect.objectContaining({
-          status: SmsStatus.FAILED,
-          failureReason: 'network down',
-          sentAt: null,
-        }),
-      });
-    });
-  });
-});

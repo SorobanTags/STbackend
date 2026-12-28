@@ -228,6 +228,43 @@ export class PreviewCertificateTemplateDto {
   certificateId?: string;
 }
 
+export class DuplicateCertificateTemplateDto {
+  @ApiPropertyOptional({ example: 'Tailoring — Classic Landscape v2', description: 'Defaults to "<name> (copy)"' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'Tailoring', description: "Defaults to the source template's category" })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  category?: string;
+}
+
+/** An unsaved template configuration plus optional sample values, for previews. */
+export class PreviewDraftCertificateTemplateDto extends UpdateCertificateTemplateDto {
+  @ApiPropertyOptional({ example: 'Jane Okonkwo' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  studentName?: string;
+
+  @ApiPropertyOptional({ example: 'Professional Tailoring' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  courseTitle?: string;
+
+  @ApiPropertyOptional({ example: 'CERT-PREVIEW' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  certificateId?: string;
+}
+
 export class QueryCertificateTemplatesDto extends PaginationQueryDto {
   @ApiPropertyOptional({ example: 'Tailoring' })
   @IsOptional()

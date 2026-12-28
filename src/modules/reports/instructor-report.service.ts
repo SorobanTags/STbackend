@@ -82,6 +82,7 @@ export class InstructorReportService {
       this.prisma.courseReview.aggregate({
         where: {
           courseId: { in: courseIds },
+          deletedAt: null,
           ...this.dateFilter('createdAt', period),
         },
         _avg: { rating: true },
@@ -169,7 +170,7 @@ export class InstructorReportService {
           where: { status: 'COMPLETED', ...this.dateFilter('enrolledAt', period) },
         }),
         this.prisma.courseReview.aggregate({
-          where: this.dateFilter('createdAt', period),
+          where: { ...this.dateFilter('createdAt', period), deletedAt: null },
           _avg: { rating: true },
         }),
       ]);

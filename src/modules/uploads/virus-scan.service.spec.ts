@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { VirusScanService } from './virus-scan.service';
+import { MAX_TRACKED_SCANS, VirusScanService } from './virus-scan.service';
 
 jest.mock('clamscan', () => {
   return jest.fn().mockImplementation(() => {
@@ -111,5 +111,17 @@ describe('VirusScanService', () => {
     const status = service.getScanStatus('file-5');
     expect(status?.status).toBe('clean');
     expect(status?.attempts).toBe(2);
+  });
+
+  it('keeps a bounded number of scan results (issue #215)', async () => {
+    mockScanBuffer.mockResolvedValue({ isInfected: false, viruses: [] });
+
+    for (let i = 0; i <= MAX_TRACKED_SCANS; i++) {
+      await service.scanFile(`bulk-${i}`, Buffer.from('x'));
+    }
+
+    expect((service as any).results.size).toBe(MAX_TRACKED_SCANS);
+    expect(service.getScanStatus('bulk-0')).toBeUndefined();
+    expect(service.getScanStatus(`bulk-${MAX_TRACKED_SCANS}`)?.status).toBe('clean');
   });
 });

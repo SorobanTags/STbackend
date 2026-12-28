@@ -8,6 +8,8 @@ import { UploadsService } from '../uploads/uploads.service';
 import { KycStatus, NotificationType } from '@prisma/client';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import { ReviewKycDto } from './dto/review-kyc.dto';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 @Injectable()
 export class KycService {
@@ -75,11 +77,11 @@ export class KycService {
   // ----------------------------------------------------------
 
   /** Get the current instructor's own KYC submission(s) */
-  async findMySubmissions(instructorId: string) {
-    return this.prisma.kycSubmission.findMany({
+  async findMySubmissions(instructorId: string, pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.kycSubmission, {
       where: { instructorId },
       orderBy: { createdAt: 'desc' },
-    });
+    }, pagination);
   }
 
   /** Get the latest (most recent) KYC status for an instructor — used by payouts module */

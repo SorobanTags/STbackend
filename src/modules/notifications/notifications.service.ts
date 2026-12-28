@@ -3,8 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
+import { retry } from '../../common/resilience/retry';
 
 @Injectable()
 export class NotificationsService {
@@ -30,17 +31,43 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Create an in-app notification and fan it out to email and push.
+   *
+   * Pass `dedupeKey` when the trigger can fire more than once (e.g. replayed
+   * chain events). A repeat for the same user returns the stored notification
+   * without sending email or push again.
+   */
   async notifyUser(
     userId: string,
     type: NotificationType,
     title: string,
     message: string,
     data?: Record<string, any>,
+    dedupeKey?: string,
   ) {
     try {
-      const notification = await this.prisma.notification.create({
-        data: { userId, type, title, message, data: data ?? {} },
-      });
+      let notification;
+      try {
+        notification = await this.prisma.notification.create({
+          data: {
+            userId, type, title, message, data: data ?? {},
+            ...(dedupeKey ? { dedupeKey } : {}),
+          },
+        });
+      } catch (error) {
+        if (
+          dedupeKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          this.logger.debug(`Duplicate notification skipped: ${dedupeKey} for user ${userId}`);
+          return await this.prisma.notification.findUnique({
+            where: { userId_dedupeKey: { userId, dedupeKey } },
+          });
+        }
+        throw error;
+      }
 
       const preferences = await this.getPreferences(userId);
       const channelState = preferences[type] ?? { email: true, push: true, inApp: true };
@@ -75,6 +102,33 @@ export class NotificationsService {
       return { ...notification, emailJobId, ...(emailError ? { emailError } : {}) };
     } catch (error) {
       this.logger.error(`Failed to notify user ${userId}: ${error.message}`, error.stack);
+    }
+  }
+
+  /**
+   * Notify all admin users. Used for operational alerts such as exhausted
+   * payout retries. Failures are logged and swallowed so callers are never
+   * blocked by notification delivery problems.
+   */
+  async notifyAdmins(
+    type: NotificationType,
+    title: string,
+    message: string,
+    data?: Record<string, any>,
+  ) {
+    try {
+      const admins = await this.prisma.user.findMany({
+        where: { role: 'ADMIN' },
+        select: { id: true },
+      });
+
+      await Promise.all(
+        admins.map((admin) =>
+          this.notifyUser(admin.id, type, title, message, data),
+        ),
+      );
+    } catch (error) {
+      this.logger.error('Failed to notify admins', error.message);
     }
   }
 
@@ -275,12 +329,7 @@ export class NotificationsService {
         continue;
       }
 
-      const html = this.renderDigestTemplate(entry.user.name ?? entry.user.email ?? 'there', unreadNotifications);
-      const recipient = entry.user.email;
-      if (!recipient) {
-        this.logger.warn(`Skipping digest for ${entry.userId}: no email address`);
-        continue;
-      }
+      const html = this.renderDigestTemplate(entry.user.name ?? entry
 
       try {
         await this.deliver({
@@ -363,22 +412,29 @@ export class NotificationsService {
 
     for (const tokenEntry of tokens) {
       try {
-        const response = await fetch(fcmUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `key=${serverKey}`,
-            'Content-Type': 'application/json',
+        // FCM asks clients to retry 429/5xx with backoff and Retry-After (#248).
+        await retry(
+          async () => {
+            const response = await fetch(fcmUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `key=${serverKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                to: tokenEntry.token,
+                notification: payload.notification,
+                data: payload.data,
+              }),
+            });
+            if (!response.ok) {
+              throw Object.assign(new Error(`FCM returned ${response.status}`), {
+                response: { status: response.status, headers: response.headers },
+              });
+            }
           },
-          body: JSON.stringify({
-            to: tokenEntry.token,
-            notification: payload.notification,
-            data: payload.data,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`FCM returned ${response.status}`);
-        }
+          { label: 'fcm.send', attempts: 3, baseDelayMs: 500, maxDelayMs: 10_000, deadlineMs: 15_000, logger: this.logger },
+        );
 
         this.logger.log(`Push delivered for ${userId} via ${tokenEntry.platform ?? 'mobile'}`);
       } catch (error) {

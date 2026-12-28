@@ -12,6 +12,7 @@ import { QueueModule }   from './common/queue/queue.module';
 import { RateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 import { WebhookSignatureMiddleware } from './common/middleware/webhook-signature.middleware';
 import { RoleThrottlerGuard } from './common/guards/role-throttler.guard';
+import { MetricsModule } from './common/metrics/metrics.module';
 import { validateEnv }   from './config/env.validation';
 
 import { AuthModule }         from './modules/auth/auth.module';
@@ -47,10 +48,18 @@ import { BadgesModule } from './modules/badges/badges.module';
 import { PrivacyModule } from './modules/privacy/privacy.module';
 import { QuestionsModule } from './modules/lessons/questions.module';
 import { KycModule } from './modules/kyc/kyc.module';
+import { ApiVersioningModule } from './common/versioning/api-versioning.module';
+import { FeatureFlagsModule } from './modules/feature-flags/feature-flags.module';
+import { DisputesModule } from './modules/disputes/disputes.module';
+import { CronMonitorModule } from './modules/cron-monitor/cron-monitor.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { CouponsModule } from './modules/coupons/coupons.module';
+import { InvoicesModule } from './modules/invoices/invoices.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env', validate: validateEnv }),
+    ApiVersioningModule,
 
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
@@ -69,6 +78,7 @@ import { KycModule } from './modules/kyc/kyc.module';
     StellarModule,
     CacheModule,
     QueueModule,
+    MetricsModule,
 
     AuthModule,
     UsersModule,
@@ -103,6 +113,12 @@ import { KycModule } from './modules/kyc/kyc.module';
     PrivacyModule,
     QuestionsModule,
     KycModule,
+    FeatureFlagsModule,
+    DisputesModule,
+    CronMonitorModule,
+    BillingModule,
+    CouponsModule,
+    InvoicesModule,
   ],
   providers: [
     // Issue #72 — role-based throttling runs before every route's own guards

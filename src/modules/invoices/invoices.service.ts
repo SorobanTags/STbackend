@@ -3,6 +3,7 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException,
 import PDFDocument from 'pdfkit';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StellarService } from '../../common/stellar/stellar.service';
+import { StellarIntegrationError } from '../../common/stellar/stellar-errors';
 import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
@@ -111,8 +112,15 @@ export class InvoicesService {
     }
     if (!txHash) return;
 
-    const txStatus = await this.stellar.getTransactionStatus(txHash);
-    if (!txStatus) {
+    let txStatus: { status: string; successful: boolean };
+    try {
+      txStatus = await this.stellar.getTransactionStatus(txHash);
+    } catch (error) {
+      // RPC down → 503 (retry later), not "transaction not found" (#247)
+      if (error instanceof StellarIntegrationError) throw error.toHttpException();
+      throw error;
+    }
+    if (txStatus.status === 'NOT_FOUND') {
       throw new BadRequestException('Cannot invoice a payment whose on-chain transaction could not be found');
     }
     if (!txStatus.successful) {

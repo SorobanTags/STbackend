@@ -11,6 +11,7 @@ import { CourseStatus } from '@prisma/client';
 const mockPrisma = {
   course: {
     findUnique: jest.fn(),
+    findFirst:  jest.fn(),
     findMany:   jest.fn(),
     count:      jest.fn(),
     create:     jest.fn(),
@@ -79,6 +80,8 @@ describe('CoursesService', () => {
 
     service = module.get<CoursesService>(CoursesService);
     jest.clearAllMocks();
+    // Soft-delete-aware reads use findFirst; reuse each test's findUnique stub.
+    mockPrisma.course.findFirst.mockImplementation((args: any) => mockPrisma.course.findUnique(args));
   });
 
   // ----------------------------------------------------------

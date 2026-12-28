@@ -11,6 +11,7 @@ import { CourseStatus } from '@prisma/client';
 const mockPrisma = {
   course: {
     findUnique: jest.fn(),
+    findFirst:  jest.fn(),
     findMany:   jest.fn(),
     count:      jest.fn(),
     create:     jest.fn(),
@@ -79,6 +80,8 @@ describe('CoursesService', () => {
 
     service = module.get<CoursesService>(CoursesService);
     jest.clearAllMocks();
+    // Soft-delete-aware reads use findFirst; reuse each test's findUnique stub.
+    mockPrisma.course.findFirst.mockImplementation((args: any) => mockPrisma.course.findUnique(args));
   });
 
   // ----------------------------------------------------------
@@ -205,6 +208,18 @@ describe('CoursesService', () => {
   // ----------------------------------------------------------
   // FIND ALL
   // ----------------------------------------------------------
+
+  describe('cache invalidation', () => {
+    it('clears cached search results when a course is submitted for review', async () => {
+      mockPrisma.course.findUnique.mockResolvedValue({ ...MOCK_COURSE, status: CourseStatus.DRAFT });
+      mockPrisma.course.update.mockResolvedValue({ ...MOCK_COURSE, status: CourseStatus.PENDING });
+      mockCacheService.invalidateNamespace.mockClear();
+
+      await service.submitForReview('COURSE-TAILORING-001', 'instructor-1');
+
+      expect(mockCacheService.invalidateNamespace).toHaveBeenCalledWith('courses:list');
+    });
+  });
 
   describe('findAll()', () => {
     it('returns paginated active courses', async () => {

@@ -16,6 +16,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_FILE_SIZE_BYTES } from '../uploads/uploads.service';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiParam, ApiProduces, ApiConsumes } from '@nestjs/swagger';
 import { validateFileMimeType } from './mime-validator';
 import { UserRole } from '@prisma/client';
@@ -25,7 +26,9 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { CertificateTemplatesService } from './certificate-templates.service';
 import {
   CreateCertificateTemplateDto,
+  DuplicateCertificateTemplateDto,
   PreviewCertificateTemplateDto,
+  PreviewDraftCertificateTemplateDto,
   QueryCertificateTemplatesDto,
   UpdateCertificateTemplateDto,
 } from './dto/certificate-template.dto';
@@ -52,6 +55,28 @@ export class CertificateTemplatesController {
   @ApiOperation({ summary: 'List certificate templates, optionally filtered by category or active status' })
   findAll(@Query() query: QueryCertificateTemplatesDto) {
     return this.templatesService.findAll(query);
+  }
+
+  @Get('placeholders')
+  @ApiOperation({ summary: 'List the {{placeholders}} template text may use and the fields they work in' })
+  placeholders() {
+    return this.templatesService.listPlaceholders();
+  }
+
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  @Header('Content-Type', 'application/pdf')
+  @ApiProduces('application/pdf')
+  @ApiOperation({
+    summary: 'Render a PDF preview of an unsaved template configuration',
+    description: 'Nothing is stored. Unknown placeholders are rejected with 400.',
+  })
+  async previewDraft(@Body() dto: PreviewDraftCertificateTemplateDto) {
+    const buffer = await this.templatesService.previewDraft(dto);
+    return new StreamableFile(buffer, {
+      type: 'application/pdf',
+      disposition: 'inline; filename="certificate-draft-preview.pdf"',
+    });
   }
 
   @Get('active/:category')
@@ -99,6 +124,17 @@ export class CertificateTemplatesController {
     });
   }
 
+  @Post(':id/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Copy a template into a new inactive draft' })
+  duplicate(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: DuplicateCertificateTemplateDto,
+  ) {
+    return this.templatesService.duplicate(id, adminId, dto);
+  }
+
   @Post(':id/activate')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -120,7 +156,7 @@ export class CertificateTemplatesController {
 
   @Post('upload')
   @HttpCode(HttpStatus.OK)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE_BYTES } }))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload and validate certificate template file' })
   async uploadTemplateFile(@UploadedFile() file: Express.Multer.File) {

@@ -13,6 +13,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { apmRegistry } from '../../common/apm/apm.registry';
 import { DB_BACKUP_S3_CLIENT } from './backups.constants';
 
 export type BackupRunState = 'SUCCESS' | 'FAILED' | 'SKIPPED';
@@ -26,6 +27,14 @@ export interface BackupRunStatus {
   sizeBytes?: number;
   objectKey?: string;
   message?: string;
+}
+
+export interface DatabaseBackupArchive {
+  key: string;
+  sizeBytes: number;
+  createdAt: string;
+  /** When rotation will delete it (BACKUP_RETENTION_DAYS after creation). */
+  expiresAt: string;
 }
 
 interface DatabaseConnection {
@@ -124,6 +133,7 @@ export class DbBackupService {
         objectKey,
       });
       this.lastRunStatus = status;
+      apmRegistry.recordBackup(true);
       this.logger.log(`Database backup succeeded ${JSON.stringify(status)}`);
       return status;
     } catch (error) {
@@ -135,6 +145,7 @@ export class DbBackupService {
         message,
       });
       this.lastRunStatus = status;
+      apmRegistry.recordBackup(false);
       this.logger.error(`Database backup failed ${JSON.stringify(status)}`);
       return status;
     } finally {
@@ -152,6 +163,43 @@ export class DbBackupService {
 
   getLastRunStatus(): BackupRunStatus | null {
     return this.lastRunStatus ? { ...this.lastRunStatus } : null;
+  }
+
+  isRunning(): boolean {
+    return this.backupInProgress;
+  }
+
+  /**
+   * Lists stored database backup archives, newest first (#198), with the date
+   * each one falls out of the retention window.
+   */
+  async listArchives(limit = 50): Promise<DatabaseBackupArchive[]> {
+    if (!this.isBackupEnabled()) return [];
+    const bucket = this.getRequiredConfig('BACKUP_S3_BUCKET');
+    const prefix = this.getObjectPrefix();
+    const retentionMs = this.getPositiveInteger('BACKUP_RETENTION_DAYS', 30) * 24 * 60 * 60 * 1000;
+
+    const archives: DatabaseBackupArchive[] = [];
+    let continuationToken: string | undefined;
+    do {
+      const response = await this.s3Client.send(
+        new ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}/`, ContinuationToken: continuationToken }),
+      );
+      for (const object of response.Contents ?? []) {
+        if (!object.Key || !object.Key.endsWith('.dump') || !object.LastModified) continue;
+        archives.push({
+          key: object.Key,
+          sizeBytes: object.Size ?? 0,
+          createdAt: object.LastModified.toISOString(),
+          expiresAt: new Date(object.LastModified.getTime() + retentionMs).toISOString(),
+        });
+      }
+      continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    return archives
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, Math.max(1, Math.min(limit, 500)));
   }
 
   private async createDump(

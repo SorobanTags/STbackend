@@ -31,5 +31,19 @@ replicas, mount a shared persistent volume or replace local storage with object 
 An issued certificate may exist before its PDF is ready; consumers should poll status.
 The existing download endpoint returns a PDF reference and does not itself stream the file.
 
+## External service health checks (#250)
+The health/status surface now reports per-service status for external integrations
+(for example Redis, the certificate worker queue, and any configured outbound services)
+alongside an overall health status. Each check reports a service name, a status
+(`up`/`down`), and a short message; the overall status is `ok` only when every
+configured external service is reachable and `degraded` otherwise. Existing response
+fields are preserved so current consumers are unaffected.
+
+External service checks are configured via environment variables (service URLs and
+timeouts). Checks run with a bounded timeout so a slow dependency cannot block the
+health endpoint; a timed-out or unreachable service is reported as `down` rather than
+failing the whole request. When no external services are configured, the checks list
+is empty and the overall status reflects only the core application health.
+
 Run `npm test -- --runInBand` and `npm run build` from the repository root before merge;
 these checks were not executed by the GitHub connector.

@@ -1065,6 +1065,213 @@ model ReferralReward {
   createdAt     DateTime             @default(now())
   updatedAt     DateTime             @updatedAt
 
+  // Relations
+  referral    Referral @relation(fields: [referralId], references: [id])
+  beneficiary User     @relation("ReferralRewards", fields: [beneficiaryId], references: [id])
+
+  @@index([beneficiaryId, status])
+  @@index([referralId])
+  @@map("referral_rewards")
+}
+
+// Singleton row (id = "default") holding the admin-configured referral
+// reward issuance rules. When no row exists, services fall back to the
+// REFERRAL_* .env defaults so existing deployments keep working.
+model ReferralRewardRule {
+  id                     String   @id @default("default")
+  referrerDiscountPercent Float   @default(10)
+  refereeDiscountPercent  Float   @default(10)
+  rewardExpiryDays       Int     @default(90)
+  maxRewardsPerReferrer  Int     @default(50)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@map("referral_reward_rules")
+}
+
+// ============================================================
+// TAGS
+// ============================================================
+
+model Tag {
+  id         String   @id @default(uuid())
+  name       String   @unique  // normalized lowercase slug, e.g. "web-design"
+  label      String            // display label, e.g. "Web Design"
+  usageCount Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  courses CourseTag[]
+
+  @@index([usageCount])
+  @@index([name])
+  @@map("tags")
+}
+
+model CourseTag {
+  id       String @id @default(uuid())
+  courseId String
+  tagId    String
+
+  // Relations
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, tagId])
+  @@index([courseId])
+  @@index([tagId])
+  @@map("course_tags")
+}
+
+// ============================================================
+// ADMIN AUDIT LOG
+// ============================================================
+
+enum AuditAction {
+  // User management
+  USER_BANNED
+  USER_UNBANNED
+  USER_SUSPENDED
+  USER_UNSUSPENDED
+  USER_ROLE_CHANGED
+
+  // Course lifecycle
+  COURSE_APPROVED
+  COURSE_REJECTED
+  COURSE_PAUSED
+  COURSE_ARCHIVED
+
+  // KYC
+  KYC_APPROVED
+  KYC_REJECTED
+
+  // Disputes
+  DISPUTE_RESOLVED
+  DISPUTE_REJECTED
+  DISPUTE_CLOSED
+
+  // Refunds
+  REFUND_APPROVED
+  REFUND_REJECTED
+  REFUND_PROCESSED
+
+  // Payouts
+  PAYOUT_PROCESSED
+  PAYOUT_SCHEDULED
+
+  // Coupons
+  COUPON_CREATED
+  COUPON_DEACTIVATED
+
+  // Abuse reports
+  REPORT_RESOLVED
+  REPORT_DISMISSED
+
+  // Admin impersonation
+  IMPERSONATION_STARTED
+  IMPERSONATION_ENDED
+
+  // Tags
+  TAG_CREATED
+  TAG_UPDATED
+  TAG_DELETED
+  TAG_MERGED
+
+  // Generic admin note
+  ADMIN_MANUAL_NOTE
+}
+
+enum AuditTargetType {
+  USER
+  COURSE
+  KYC_SUBMISSION
+  DISPUTE
+  REFUND
+  PAYOUT
+  COUPON
+  ABUSE_REPORT
+  TAG
+}
+
+model AdminAuditLog {
+  id         String          @id @default(uuid())
+  actorId    String          // The admin who performed the action
+  action     AuditAction
+  targetType AuditTargetType
+  targetId   String          // ID of the entity acted upon
+  metadata   Json?           // Extra context: old/new values, notes, etc.
+  ipAddress  String?         // Request IP for compliance tracing
+  createdAt  DateTime        @default(now()) // Intentionally no updatedAt — entries are immutable
+
+  // Relations
+  actor User @relation("AuditLogActor", fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([action])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@map("admin_audit_logs")
+}
+
+// ============================================================
+// ANALYTICS EVENTS
+// ============================================================
+
+/// Range-partitioned by month on occurredAt (#246); see docs/DATABASE_PARTITIONING.md.
+/// The partition key must be part of the primary key, hence @@id([id, occurredAt]).
+model AnalyticsEvent {
+  id         String   @default(uuid())
+  eventType  String
+  userId     String?
+  sessionId  String?
+  path       String?
+  properties Json?
+  userAgent  String?
+  ipAddress  String?
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([eventType])
+  @@index([userId])
+  @@index([occurredAt])
+  @@index([eventType, occurredAt])
+  @@id([id, occurredAt])
+  @@map("analytics_events")
+}
+
+// COURSE DATA RESTORE
+// ============================================================
+
+enum CourseRestoreStatus {
+  PENDING
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model CourseRestoreJob {
+  id              String              @id @default(uuid())
+  requestedBy     String
+  status          CourseRestoreStatus @default(PENDING)
+  progressPercent Int                 @default(0)
+  totalSteps      Int                 @default(0)
+  completedSteps  Int                 @default(0)
+  scheduledFor    DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  backupPayload   Json
+  validationErrors Json?
+  summary         Json?
+  errorMessage    String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  requester User @relation("CourseRestoreRequester", fields: [requestedBy], references: [id])
+
   @@index([status])
   @@map("video_transcodes")
 }

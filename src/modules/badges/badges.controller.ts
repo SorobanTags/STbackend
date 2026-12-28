@@ -7,7 +7,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { BadgeRequirementType, UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -96,6 +96,7 @@ export class BadgesController {
 
   @Post('catalog')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Create a badge catalog entry' })
   createBadge(@Body() input: CreateBadgeDto) {
@@ -104,6 +105,7 @@ export class BadgesController {
 
   @Post('catalog/seed')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Create or update badge catalog entries by code' })
   seedCatalog(@Body() badges: CreateBadgeDto[]) {
@@ -112,6 +114,7 @@ export class BadgesController {
 
   @Patch('catalog/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Update a badge catalog entry' })
   updateBadge(@Param('id') id: string, @Body() input: UpdateBadgeDto) {
@@ -120,6 +123,7 @@ export class BadgesController {
 
   @Post('students/:studentId/milestones')
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Process an earned student milestone and award badges' })
   handleMilestone(

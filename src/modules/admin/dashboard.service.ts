@@ -1,6 +1,7 @@
 // dashboard.service.ts — issue #61: admin dashboard summary stats API
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { DashboardQueryDto } from './dto/dashboard-query.dto';
@@ -102,7 +103,7 @@ export class DashboardService {
 
   private async computeSummary(startDate?: string, endDate?: string): Promise<SummaryStats> {
     const period = startDate && endDate
-      ? { gte: new Date(startDate), lte: new Date(endDate) }
+      ? { gte: new Date(startDate), lte: parseRangeEnd(endDate) }
       : undefined;
 
     const [

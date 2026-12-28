@@ -1,21 +1,75 @@
 import {
-  it('accepts a Stripe v1 signature', () => {
-    const { middleware, next } = createMiddleware({
-      WEBHOOK_SECRET: defaultSecret,
-    });
-    const headers = {
-      'stripe-signature': `t=12345,v1=${signature(defaultSecret)}`,
-    };
+  ExecutionContext,
+  ForbiddenException,
+  InternalServerErrorException,
+  Logger,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { Reflector } from "@nestjs/core";
+import { createHmac } from "crypto";
+import { NextFunction, Request, Response } from "express";
+import { SkipWebhookSignature } from "../decorators/skip-webhook-signature.decorator";
+import { WebhookSkipGuard } from "../guards/webhook-skip.guard";
+import { WebhookSignatureMiddleware } from "./webhook-signature.middleware";
 
-    middleware.use(createRequest(headers, rawBody), {} as Response, next);
+type WebhookRequest = Request & {
+  rawBody: Buffer;
+  _webhookSignatureSkipped?: boolean;
+} & Record<string, unknown>;
 
-    expect(next).toHaveBeenCalledTimes(1);
+const originalWebhookEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => key === "WEBHOOK_SECRET" || key.startsWith("WEBHOOK_SECRET_"),
+  ),
+);
+
+function clearWebhookEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (key === "WEBHOOK_SECRET" || key.startsWith("WEBHOOK_SECRET_")) {
+      delete process.env[key];
+    }
+  }
+}
+
+function createConfig(secrets: Record<string, string | undefined> = {}) {
+  return {
+    get: jest.fn((key: string) => secrets[key]),
+  } as unknown as ConfigService;
+}
+
+function signedRequest(url: string, secret: string) {
+  const rawBody = Buffer.from("webhook payload");
+  return {
+    originalUrl: url,
+    method: "POST",
+    headers: {
+      "x-webhook-signature": createHmac("sha256", secret)
+        .update(rawBody)
+        .digest("hex"),
+    },
+    rawBody,
+  } as unknown as WebhookRequest;
+}
+
+describe('WebhookSignatureMiddleware raw-body verification', () => {
+  const defaultSecret = 'default-secret';
+  const rawBody = Buffer.from('{"event":"test"}');
+
+  const signature = (secret: string, body: Buffer = rawBody) =>
+    createHmac('sha256', secret).update(body).digest('hex');
+
+  const createMiddleware = (secrets: Record<string, string>) => ({
+    middleware: new WebhookSignatureMiddleware(createConfig(secrets), new Reflector()),
+    next: jest.fn(),
   });
 
-  it('prefers the provider-specific secret over the default', () => 
-
-    expect(next).toHaveBeenCalledTimes(1);
-  });
+  const createRequest = (
+    headers: Record<string, string>,
+    body: Buffer | undefined,
+    originalUrl = '/api/v1/webhooks/provider',
+  ) =>
+    ({ headers, method: 'POST', originalUrl, rawBody: body }) as unknown as WebhookRequest;
 
   it('accepts a Stripe v1 signature', () => {
     const { middleware, next } = createMiddleware({
@@ -97,6 +151,40 @@ import {
       expect(next).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("WebhookSignatureMiddleware", () => {
+  const secret = "test-webhook-secret";
+  const rawBody = Buffer.from('{"event":"test"}');
+  let middleware: WebhookSignatureMiddleware;
+  const reflector = new Reflector();
+
+  const createRequest = (signature?: string) =>
+    ({
+      headers: signature ? { "x-webhook-signature": signature } : {},
+      method: "POST",
+      originalUrl: "/api/v1/webhooks/provider",
+      rawBody,
+    }) as unknown as WebhookRequest;
+
+  const sign = (body: Buffer) =>
+    createHmac("sha256", secret).update(body).digest("hex");
+
+  beforeEach(() => {
+    clearWebhookEnv();
+    const config = {
+      get: jest.fn((key: string) =>
+        key === "WEBHOOK_SECRET" ? secret : undefined,
+      ),
+    } as unknown as ConfigService;
+    middleware = new WebhookSignatureMiddleware(config, reflector);
+  });
+
+  afterEach(() => {
+    clearWebhookEnv();
+    Object.assign(process.env, originalWebhookEnv);
+    jest.restoreAllMocks();
+  });
 
   it("rejects an invalid signature", () => {
     const req = createRequest("0".repeat(64));
@@ -124,10 +212,7 @@ import {
       ping() {}
     }
 
-    const req = createRequest() as Request & {
-      rawBody: Buffer;
-      _webhookSignatureSkipped?: boolean;
-    };
+    const req = createRequest() as WebhookRequest;
     const context = {
       getHandler: () => TestWebhookController.prototype.ping,
       getClass: () => TestWebhookController,
@@ -136,7 +221,7 @@ import {
     const skipGuard = new WebhookSkipGuard(reflector);
     const next = jest.fn() as NextFunction;
 
-    expect(skipGuard.canActivate(context as ExecutionContext)).toBe(true);
+    expect(skipGuard.canActivate(context as unknown as ExecutionContext)).toBe(true);
     middleware.use(req, {} as Response, next);
 
     expect(req._webhookSignatureSkipped).toBe(true);
@@ -145,10 +230,7 @@ import {
 
   describe("skip flag — @SkipWebhookSignature() opt-out", () => {
     it("calls next() without verifying when _webhookSignatureSkipped is true", () => {
-      const req = createRequest() as Request & {
-        rawBody: Buffer;
-        _webhookSignatureSkipped?: boolean;
-      };
+      const req = createRequest() as WebhookRequest;
       req._webhookSignatureSkipped = true;
       const next = jest.fn() as NextFunction;
 
@@ -158,10 +240,7 @@ import {
     });
 
     it("does NOT skip when _webhookSignatureSkipped is falsy", () => {
-      const req = createRequest() as Request & {
-        rawBody: Buffer;
-        _webhookSignatureSkipped?: boolean;
-      };
+      const req = createRequest() as WebhookRequest;
       req._webhookSignatureSkipped = false;
       const next = jest.fn() as NextFunction;
 
@@ -183,7 +262,7 @@ import {
     it("calls next() when signature is valid (sha256= prefix)", () => {
       const body = Buffer.from('{"event":"test"}');
       const req = createRequest("sha256=" + sign(body));
-      (req as Request & { rawBody: Buffer }).rawBody = body;
+      (req as WebhookRequest).rawBody = body;
       const next = jest.fn() as NextFunction;
       middleware.use(req, {} as Response, next);
       expect(next).toHaveBeenCalledTimes(1);

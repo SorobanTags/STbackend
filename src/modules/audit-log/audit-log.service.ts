@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { addUtcDays, parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditAction, AuditOutcome, AuditTargetType, Prisma } from '@prisma/client';
 import { CreateAuditLogDto } from './dto/create-audit-log.dto';
@@ -224,8 +225,7 @@ export class AuditLogService {
   }
 
   async purgeOldEntries() {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - this.retentionDays);
+    const cutoff = addUtcDays(new Date(), -this.retentionDays);
 
     const result = await this.prisma.adminAuditLog.deleteMany({
       where: { createdAt: { lt: cutoff } },
@@ -247,7 +247,7 @@ export class AuditLogService {
     if (query.from || query.to) {
       where.createdAt = {
         ...(query.from ? { gte: new Date(query.from) } : {}),
-        ...(query.to ? { lte: new Date(query.to) } : {}),
+        ...(query.to ? { lte: parseRangeEnd(query.to) } : {}),
       };
     }
 

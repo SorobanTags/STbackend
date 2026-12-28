@@ -47,6 +47,12 @@ import { BadgesModule } from './modules/badges/badges.module';
 import { PrivacyModule } from './modules/privacy/privacy.module';
 import { QuestionsModule } from './modules/lessons/questions.module';
 import { KycModule } from './modules/kyc/kyc.module';
+import { FeatureFlagsModule } from './modules/feature-flags/feature-flags.module';
+import { DisputesModule } from './modules/disputes/disputes.module';
+import { CronMonitorModule } from './modules/cron-monitor/cron-monitor.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { CouponsModule } from './modules/coupons/coupons.module';
+import { InvoicesModule } from './modules/invoices/invoices.module';
 
 @Module({
   imports: [
@@ -103,6 +109,12 @@ import { KycModule } from './modules/kyc/kyc.module';
     PrivacyModule,
     QuestionsModule,
     KycModule,
+    FeatureFlagsModule,
+    DisputesModule,
+    CronMonitorModule,
+    BillingModule,
+    CouponsModule,
+    InvoicesModule,
   ],
   providers: [
     // Issue #72 — role-based throttling runs before every route's own guards

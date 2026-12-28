@@ -2,6 +2,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_TTL_SECONDS = 60;
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
@@ -28,52 +29,17 @@ export class CacheService implements OnModuleDestroy {
   private hits = 0;
   private misses = 0;
 
-  constructor(private readonly config: ConfigService) {
-    const redisUrl = this.config.get<string>('REDIS_URL');
-    this.redis = redisUrl
-      ? new Redis(redisUrl, { lazyConnect: false, maxRetriesPerRequest: 2 })
-      : new Redis({
-          host: this.config.get<string>('REDIS_HOST', 'localhost'),
-          port: this.config.get<number>('REDIS_PORT', 6379),
-          password: this.config.get<string>('REDIS_PASSWORD') || undefined,
-          maxRetriesPerRequest: 2,
-        });
-
-    this.redis.on('error', (err) => {
-      this.logger.warn(`Redis connection error: ${err.message}`);
-    });
-
-    this.defaultTtlSeconds = this.config.get<number>('CACHE_TTL_SECONDS', DEFAULT_TTL_SECONDS);
-  }
-
-  async onModuleDestroy() {
-    await this.redis.quit().catch(() => undefined);
-  }
+  constructor(
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly configService: ConfigService,
+  ) {}
 
   /**
-   * Deterministic cache key from a namespace and a set of query params.
-   * Params are sorted so equivalent queries in a different order share a key.
+   * Retrieves a value from the cache by key.
+   * Returns null if the key doesn't exist.
+   * Tracks hit/miss statistics for cache metrics.
    */
-  buildKey(namespace: string, params: Record<string, unknown> = {}): string {
-    const sortedEntries = Object.keys(params)
-      .filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== '')
-      .sort()
-      .map((k) => `${k}=${String(params[k])}`);
-    return `cache:${namespace}${sortedEntries.length ? ':' + sortedEntries.join('&') : ''}`;
-  }
-
-  /**
-   * Round-trip Redis PING used by the aggregate /health check (issue #170).
-   * Rejects when the connection is down so the health aggregation fails the
-   * readiness probe. Returns the round-trip time in milliseconds.
-   */
-  async ping(): Promise<number> {
-    const startedAt = Date.now();
-    await this.redis.ping();
-    return Date.now() - startedAt;
-  }
-
-  async get<T = unknown>(key: string): Promise<T | null> {
+  async get<T>(key: string): Promise<T | null> {
     try {
       const raw = await this.redis.get(key);
       if (raw === null) {
@@ -89,9 +55,18 @@ export class CacheService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Stores a value in the cache with an optional TTL.
+   * TTL should be provided in seconds.
+   */
   async set(key: string, value: unknown, ttlSeconds: number = this.defaultTtlSeconds): Promise<void> {
     try {
-      await this.redis.set(key, JSON.stringify(value), 'EX', ttlSeconds);
+      const serialized = JSON.stringify(value);
+      if (ttlSeconds && ttlSeconds > 0) {
+        await this.redis.setex(key, ttlSeconds, serialized);
+      } else {
+        await this.redis.set(key, serialized);
+      }
     } catch (err) {
       this.logger.warn(`Cache write failed for "${key}": ${(err as Error).message}`);
     }
@@ -115,7 +90,30 @@ export class CacheService implements OnModuleDestroy {
     }
   }
 
-  /** Increments a shared counter, applying a TTL when the counter is first created. */
+  /**
+   * Builds a cache key from a namespace and optional params.
+   * Used by HttpCacheInterceptor to generate unique keys based on route params,
+   * query params, and user identity.
+   * 
+   * Example: buildKey('courses:list', { page: 1, _uid: 'user-123' })
+   *   => 'courses:list:page=1:_uid=user-123'
+   */
+  buildKey(namespace: string, params?: Record<string, any>): string {
+    if (!params || Object.keys(params).length === 0) {
+      return namespace;
+    }
+    // Sort keys for deterministic key generation
+    const sortedKeys = Object.keys(params).sort();
+    const parts = sortedKeys.map((k) => `${k}=${encodeURIComponent(String(params[k]))}`);
+    return `${namespace}:${parts.join(':')}`;
+  }
+
+  /**
+   * Atomically increments a counter and applies a TTL on first creation.
+   * Used by rate limiters (e.g. OTP throttling) so the window is shared
+   * across instances and expires automatically instead of leaking memory.
+   * Returns the post-increment count and the remaining TTL in seconds.
+   */
   async increment(key: string, ttlSeconds: number): Promise<{ count: number; ttlSeconds: number }> {
     try {
       const results = await this.redis.multi().incr(key).ttl(key).exec();
@@ -130,6 +128,45 @@ export class CacheService implements OnModuleDestroy {
       this.logger.warn(`Cache increment failed for "${key}": ${(err as Error).message}`);
       return { count: 0, ttlSeconds };
     }
+  }
+
+  /**
+   * Deletes a key from the cache.
+   */
+  async del(key: string): Promise<void> {
+    try {
+      await this.redis.del(key);
+    } catch (error) {
+      this.logger.warn(`Cache delete failed for key ${key}: ${(error as Error).message}`);
+    }
+  }
+
+  private resolveMaxKeys(options?: InvalidateNamespaceOptions): number {
+    if (options?.maxKeys !== undefined) {
+      return options.maxKeys;
+    }
+    const configured = this.configService?.get<string | number>(
+      'CACHE_INVALIDATE_MAX_KEYS',
+    );
+    const parsed = Number(configured);
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_INVALIDATE_MAX_KEYS;
+  }
+
+  /**
+   * Invalidates every cached entry under a namespace and returns the number of
+   * keys deleted. Failures are logged, not thrown: the database write has
+   * already committed, and entries still expire through their TTL.
+   */
+  getStats(): CacheStats {
+    const total = this.hits + this.misses;
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      hitRate: total === 0 ? 0 : this.hits / total,
+      scope: 'instance',
+    };
   }
 
   /**
@@ -149,14 +186,19 @@ export class CacheService implements OnModuleDestroy {
     try {
       do {
         const [nextCursor, keys] = await this.redis.scan(
-          cursor, 'MATCH', pattern, 'COUNT', SCAN_BATCH_SIZE,
+          cursor,
+          'MATCH',
+          pattern,
+          'COUNT',
+          SCAN_BATCH_SIZE,
         );
         cursor = nextCursor;
 
         const batch = keys.slice(0, maxKeys - deleted);
-        if (batch.length) {
+        if (batch.length > 0) {
           await this.redis.del(...batch);
           deleted += batch.length;
+        }
         }
 
         if (deleted >= maxKeys && (cursor !== '0' || batch.length < keys.length)) {
@@ -173,7 +215,6 @@ export class CacheService implements OnModuleDestroy {
     }
     return deleted;
   }
-
   private configuredMaxKeys(): number {
     const parsed = Number(this.config.get('CACHE_INVALIDATE_MAX_KEYS'));
     return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_INVALIDATE_MAX_KEYS;

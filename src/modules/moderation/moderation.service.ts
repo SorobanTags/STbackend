@@ -12,6 +12,7 @@ import {
   ReportTargetType,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { CacheService } from '../../common/cache/cache.service';
 import { CreateFlagDto } from './dto/create-flag.dto';
 import { ResolveFlagDto } from './dto/resolve-flag.dto';
 
@@ -31,7 +32,10 @@ export interface AutoUnpublishResult {
 export class ModerationService {
   private readonly logger = new Logger(ModerationService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   async createFlag(reporterId: string, dto: CreateFlagDto) {
     if (!Object.values(ReportCategory).includes(dto.category)) {
@@ -143,6 +147,8 @@ export class ModerationService {
           where: { id: targetId },
           data: { status: CourseStatus.PAUSED },
         });
+        // Covers courses:list (search), courses:categories and courses:detail
+        await this.cache.invalidateNamespace('courses:');
 
         return { attempted: true, applied: true };
       } catch (err) {

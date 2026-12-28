@@ -27,6 +27,9 @@ export enum LogLevel {
   Silent = 'silent',
 }
 
+/** Accept hosts without a TLD: localhost and Docker service names. */
+const URL_OPTIONS = { protocols: ['http', 'https'], require_protocol: true, require_tld: false };
+
 /**
  * Issue #166 — structured environment variable schema validated at bootstrap.
  *
@@ -46,20 +49,36 @@ export class EnvironmentVariables {
   PORT?: string;
 
   @IsOptional()
+  @Matches(/^\d+$/, { message: 'SHUTDOWN_DRAIN_DELAY_MS must be a non-negative integer' })
+  SHUTDOWN_DRAIN_DELAY_MS?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'SHUTDOWN_TIMEOUT_MS must be a non-negative integer' })
+  SHUTDOWN_TIMEOUT_MS?: string;
+
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'TRUST_PROXY_HOPS must be a non-negative integer' })
+  TRUST_PROXY_HOPS?: string;
+
+  @IsOptional()
+  @IsString()
+  METRICS_TOKEN?: string;
+
+  @IsOptional()
   @IsString()
   @MinLength(1)
   API_PREFIX?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'APP_BASE_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'APP_BASE_URL must be a valid URL' })
   APP_BASE_URL?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'PUBLIC_API_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'PUBLIC_API_URL must be a valid URL' })
   PUBLIC_API_URL?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'FRONTEND_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'FRONTEND_URL must be a valid URL' })
   FRONTEND_URL?: string;
 
   @IsOptional()
@@ -79,7 +98,7 @@ export class EnvironmentVariables {
   // Sentry
   // ----------------------------------------------------------
   @IsOptional()
-  @IsUrl({}, { message: 'SENTRY_DSN must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'SENTRY_DSN must be a valid URL' })
   SENTRY_DSN?: string;
 
   @IsOptional()
@@ -123,7 +142,7 @@ export class EnvironmentVariables {
   GOOGLE_CLIENT_SECRET?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'GOOGLE_CALLBACK_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'GOOGLE_CALLBACK_URL must be a valid URL' })
   GOOGLE_CALLBACK_URL?: string;
 
   // ----------------------------------------------------------
@@ -150,11 +169,11 @@ export class EnvironmentVariables {
   STELLAR_NETWORK?: string;
 
   @IsDefined()
-  @IsUrl({}, { message: 'STELLAR_RPC_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'STELLAR_RPC_URL must be a valid URL' })
   STELLAR_RPC_URL: string;
 
   @IsDefined()
-  @IsUrl({}, { message: 'STELLAR_HORIZON_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'STELLAR_HORIZON_URL must be a valid URL' })
   STELLAR_HORIZON_URL: string;
 
   @IsOptional()
@@ -189,11 +208,11 @@ export class EnvironmentVariables {
   MAX_FILE_SIZE_MB?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'CDN_BASE_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'CDN_BASE_URL must be a valid URL' })
   CDN_BASE_URL?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'CDN_ORIGIN_BASE_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'CDN_ORIGIN_BASE_URL must be a valid URL' })
   CDN_ORIGIN_BASE_URL?: string;
 
   @IsOptional()
@@ -225,11 +244,11 @@ export class EnvironmentVariables {
   S3_SECRET_ACCESS_KEY?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'S3_ENDPOINT must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'S3_ENDPOINT must be a valid URL' })
   S3_ENDPOINT?: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'S3_PUBLIC_BASE_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'S3_PUBLIC_BASE_URL must be a valid URL' })
   S3_PUBLIC_BASE_URL?: string;
 
   // ----------------------------------------------------------
@@ -259,7 +278,7 @@ export class EnvironmentVariables {
   // Redis / Queue
   // ----------------------------------------------------------
   @IsOptional()
-  @IsUrl({}, { message: 'REDIS_URL must be a valid URL' })
+  @IsUrl({ protocols: ['redis', 'rediss'], require_tld: false }, { message: 'REDIS_URL must be a valid URL' })
   REDIS_URL?: string;
 
   @IsOptional()
@@ -290,7 +309,7 @@ export class EnvironmentVariables {
   // Meilisearch
   // ----------------------------------------------------------
   @IsOptional()
-  @IsUrl({}, { message: 'MEILISEARCH_HOST must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'MEILISEARCH_HOST must be a valid URL' })
   MEILISEARCH_HOST?: string;
 
   @IsOptional()
@@ -317,7 +336,7 @@ export class EnvironmentVariables {
   CAPTCHA_SECRET_KEY: string;
 
   @IsOptional()
-  @IsUrl({}, { message: 'CAPTCHA_VERIFY_URL must be a valid URL' })
+  @IsUrl(URL_OPTIONS, { message: 'CAPTCHA_VERIFY_URL must be a valid URL' })
   CAPTCHA_VERIFY_URL?: string;
 
   @IsOptional()

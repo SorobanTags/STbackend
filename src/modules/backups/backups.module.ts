@@ -12,6 +12,9 @@ import { DbBackupVerificationController } from "./db-backup-verification.control
 import { DbBackupVerificationService } from "./db-backup-verification.service";
 
 import { BackupsController } from "./backups.controller";
+import { BackupRestoreController } from "./backup-restore.controller";
+import { BackupRestoreService } from "./backup-restore.service";
+import { DbBackupController } from "./db-backup.controller";
 import { BackupsService } from "./backups.service";
 
 export function createBackupS3Client(config: ConfigService): S3Client {
@@ -30,6 +33,8 @@ export function createBackupS3Client(config: ConfigService): S3Client {
     RestoreController,
     BackupsController,
     DbBackupVerificationController,
+    DbBackupController,
+    BackupRestoreController,
   ],
   providers: [
     EnrollmentRestoreService,
@@ -42,6 +47,7 @@ export function createBackupS3Client(config: ConfigService): S3Client {
     },
     DbBackupService,
     DbBackupVerificationService,
+    BackupRestoreService,
   ],
   exports: [
     EnrollmentRestoreService,

@@ -35,6 +35,10 @@ export class EnrollmentsService {
     });
     if (existing) throw new ConflictException('Already enrolled in this course');
 
+    // Deleted courses can't take new students (#205).
+    const target = await this.prisma.course.findUnique({ where: { id: courseId }, select: { deletedAt: true } });
+    if (target?.deletedAt) throw new NotFoundException(`Course ${courseId} not found`);
+
     // ------------------------------------------------------------------
     // PRE-CHECK #1: Enforce course prerequisites (issue #24). The student
     // must have a COMPLETED enrollment for every configured prerequisite
@@ -91,14 +95,26 @@ export class EnrollmentsService {
     // ------------------------------------------------------------------
     let enrollment;
     try {
-      enrollment = await this.prisma.enrollment.create({
-        data: {
-          studentId,
-          courseId,
-          txHash,
-          amountPaid,
-        },
-        include: { course: true, student: true },
+      // The row and the course counters commit together, so a failure between
+      // the two can never leave the stats out of sync (issue #213).
+      enrollment = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.enrollment.create({
+          data: {
+            studentId,
+            courseId,
+            txHash,
+            amountPaid,
+          },
+          include: { course: true, student: true },
+        });
+        await tx.course.update({
+          where: { id: courseId },
+          data: {
+            totalEnrollments: { increment: 1 },
+            totalRevenue:     { increment: amountPaid },
+          },
+        });
+        return created;
       });
     } catch (error) {
       // ------------------------------------------------------------------
@@ -132,15 +148,6 @@ export class EnrollmentsService {
           ),
         );
     }
-
-    // Update course stats
-    await this.prisma.course.update({
-      where: { id: courseId },
-      data: {
-        totalEnrollments: { increment: 1 },
-        totalRevenue:     { increment: amountPaid },
-      },
-    });
 
     // Notify student
     await this.notifications.notifyUser(

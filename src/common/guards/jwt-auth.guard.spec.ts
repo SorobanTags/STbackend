@@ -13,6 +13,9 @@ describe('JwtAuthGuard', () => {
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    consentRecord: {
+      findFirst: jest.fn(),
+    },
   };
 
   const createContext = (user: unknown): ExecutionContext =>
@@ -25,6 +28,9 @@ describe('JwtAuthGuard', () => {
   beforeEach(async () => {
     prisma.session.findUnique.mockReset();
     prisma.session.update.mockReset().mockResolvedValue(undefined);
+    prisma.consentRecord.findFirst.mockReset().mockResolvedValue({
+      version: '2024-01-01',
+    });
     authCanActivateSpy = jest
       .spyOn(AuthGuard('jwt').prototype, 'canActivate')
       .mockResolvedValue(true);
@@ -95,5 +101,17 @@ describe('JwtAuthGuard', () => {
     );
     expect(prisma.session.findUnique).not.toHaveBeenCalled();
     expect(prisma.session.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a user whose accepted consent version is outdated', async () => {
+    prisma.session.findUnique.mockResolvedValue({
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    prisma.consentRecord.findFirst.mockResolvedValue({ version: '2023-01-01' });
+
+    await expect(
+      guard.canActivate(createContext({ id: 'user-1', jti: 'session-1' })),
+    ).rejects.toThrow(new UnauthorizedException('Consent version outdated'));
   });
 });

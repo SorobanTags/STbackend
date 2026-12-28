@@ -16,6 +16,7 @@ export class TooManyRequestsException extends HttpException {
   }
 }
 import * as africastalking from 'africastalking';
+import { isConnectionNotEstablished, retry } from '../../common/resilience/retry';
 
 const OTP_EXPIRY_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
@@ -122,11 +123,16 @@ export class OtpService {
       const senderId = this.config.get<string>('AFRICASTALKING_SENDER_ID', 'SorobanLard');
       const message = `Your SorobanLard verification code is: ${otp}. Valid for ${OTP_EXPIRY_MINUTES} minutes.`;
 
-      await this.smsClient.send({
-        to: [phoneNumber],
-        message,
-        from: senderId,
-      });
+      // Not idempotent: only retry if the request never reached the gateway (#248).
+      await retry(
+        () =>
+          this.smsClient.send({
+            to: [phoneNumber],
+            message,
+            from: senderId,
+          }),
+        { label: 'otp.sms', attempts: 3, baseDelayMs: 300, maxDelayMs: 2_000, retryOn: isConnectionNotEstablished, logger: this.logger },
+      );
 
       this.logger.log(`OTP sent successfully to ${phoneNumber}`);
     } catch (error) {

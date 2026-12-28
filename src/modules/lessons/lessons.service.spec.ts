@@ -266,6 +266,29 @@ describe('LessonsService (Ownership & IDOR Protection)', () => {
     });
   });
 
+  describe('progress percentage', () => {
+    it.each([
+      [199, 200, 99],
+      [2, 3, 66],
+      [200, 200, 100],
+    ])('%i of %i lessons is %i%%', async (completed, total, expected) => {
+      const lessons = Array.from({ length: total }, (_, i) => ({ id: `lesson-${i}` }));
+      mockPrisma.enrollment.findUnique.mockResolvedValue({
+        id: 'enrollment-1',
+        studentId: 'student-1',
+        course: { modules: [{ lessons }] },
+      });
+      mockPrisma.lessonProgress.upsert.mockResolvedValue({});
+      mockPrisma.lessonProgress.count.mockResolvedValue(completed);
+
+      await service.markLessonComplete('student-1', 'enrollment-1', 'lesson-0');
+
+      const { data } = mockPrisma.enrollment.update.mock.calls[0][0];
+      expect(data.progressPercent).toBe(expected);
+      expect(data.status).toBe(expected === 100 ? 'COMPLETED' : undefined);
+    });
+  });
+
   describe('updateWatchProgress() IDOR check', () => {
     it('throws ForbiddenException if enrollment belongs to another student', async () => {
       mockPrisma.enrollment.findUnique.mockResolvedValue({

@@ -6,6 +6,7 @@ import {
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
+import { MAX_FILE_SIZE_BYTES } from '../uploads/uploads.service';
 import { KycService } from './kyc.service';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import { ReviewKycDto } from './dto/review-kyc.dto';
@@ -14,6 +15,7 @@ import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { KycStatus, UserRole } from '@prisma/client';
 import { QueryKycDto } from './dto/query-kyc.dto';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('kyc')
 @ApiBearerAuth()
@@ -36,7 +38,7 @@ export class KycController {
         { name: 'document', maxCount: 1 },
         { name: 'additional', maxCount: 1 },
       ],
-      { storage: memoryStorage() },
+      { storage: memoryStorage(), limits: { fileSize: MAX_FILE_SIZE_BYTES } },
     ),
   )
   @ApiConsumes('multipart/form-data')
@@ -68,8 +70,8 @@ export class KycController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.INSTRUCTOR)
   @ApiOperation({ summary: 'Get your own KYC submission history and current status' })
-  findMy(@CurrentUser('id') instructorId: string) {
-    return this.kycService.findMySubmissions(instructorId);
+  findMy(@CurrentUser('id') instructorId: string, @Query() pagination: PaginationQueryDto) {
+    return this.kycService.findMySubmissions(instructorId, pagination);
   }
 
   @Get('my/status')

@@ -20,6 +20,9 @@ export interface ScanResult {
   attempts: number;
 }
 
+/** Scan results are kept for status lookups only, so old ones can be dropped. */
+export const MAX_TRACKED_SCANS = 1000;
+
 @Injectable()
 export class VirusScanService implements OnModuleInit {
   private readonly logger = new Logger(VirusScanService.name);
@@ -61,19 +64,17 @@ export class VirusScanService implements OnModuleInit {
       startedAt: new Date(),
       attempts: 0,
     };
-    this.results.set(fileId, result);
+    this.trackResult(result);
 
     if (!this.isEnabled || !this.clamscan) {
       this.logger.warn(`Skipping scan for ${fileId}: scanner unavailable`);
       result.status = 'clean';
       result.completedAt = new Date();
       result.details = 'Scanner bypassed';
-      this.results.set(fileId, result);
       return;
     }
 
     result.status = 'scanning';
-    this.results.set(fileId, result);
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
@@ -85,7 +86,6 @@ export class VirusScanService implements OnModuleInit {
           result.status = 'infected';
           result.completedAt = new Date();
           result.details = viruses.join(', ');
-          this.results.set(fileId, result);
 
           this.logger.warn(`Malware detected in file ${fileId}: ${result.details}`);
           throw new BadRequestException('Malware detected in uploaded file');
@@ -93,7 +93,6 @@ export class VirusScanService implements OnModuleInit {
 
         result.status = 'clean';
         result.completedAt = new Date();
-        this.results.set(fileId, result);
         this.logger.log(`File ${fileId} scanned: clean`);
         return;
       } catch (error) {
@@ -107,13 +106,22 @@ export class VirusScanService implements OnModuleInit {
           result.status = 'error';
           result.completedAt = new Date();
           result.details = error.message;
-          this.results.set(fileId, result);
           this.logger.error(`Exhausted retries scanning ${fileId}`);
           throw new BadRequestException('File scanning failed due to safety timeout');
         }
 
         await new Promise((res) => setTimeout(res, Math.pow(2, attempt) * 500));
       }
+    }
+  }
+
+  /** Later status changes mutate `result` in place, so it is stored only once. */
+  private trackResult(result: ScanResult) {
+    this.results.delete(result.fileId);
+    this.results.set(result.fileId, result);
+    if (this.results.size > MAX_TRACKED_SCANS) {
+      // Map iterates in insertion order: the first key is the oldest scan.
+      this.results.delete(this.results.keys().next().value);
     }
   }
 

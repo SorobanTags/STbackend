@@ -70,7 +70,7 @@ export class ReviewsController {
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Admin: delete any review by id' })
-  adminDeleteReview(@Param('reviewId') reviewId: string) {
-    return this.reviewsService.adminDeleteReview(reviewId);
+  adminDeleteReview(@Param('reviewId') reviewId: string, @CurrentUser('id') adminId: string) {
+    return this.reviewsService.adminDeleteReview(reviewId, adminId);
   }
 }

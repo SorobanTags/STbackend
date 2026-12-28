@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CronJobStatus, Prisma } from '@prisma/client';
 import { QueryCronRunsDto } from './dto/query-cron-runs.dto';
@@ -140,7 +141,7 @@ export class CronMonitorService {
     const defaultFrom = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
     where.startedAt = {};
     where.startedAt.gte = query.from ? new Date(query.from) : defaultFrom;
-    if (query.to) where.startedAt.lte = new Date(query.to);
+    if (query.to) where.startedAt.lte = parseRangeEnd(query.to);
 
     const [data, total] = await Promise.all([
       this.prisma.cronJobRun.findMany({

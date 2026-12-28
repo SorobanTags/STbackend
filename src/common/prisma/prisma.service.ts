@@ -1,6 +1,7 @@
 // prisma.service.ts
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { QueryEvent, QueryLogger, queryLoggerOptionsFromEnv } from './query-logger';
 
 /**
  * Prisma's PostgreSQL connection pool is configured through the datasource URL.
@@ -35,32 +36,25 @@ export function configuredDatabaseUrl(raw = process.env.DATABASE_URL): string | 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  /** Query timing, logging and stats (#245); see query-logger.ts. */
+  readonly queryLogger: QueryLogger;
 
   constructor() {
     const url = configuredDatabaseUrl();
-    super(
-      url
-        ? {
-            datasources: { db: { url } },
-            log: [{ emit: 'event', level: 'query' }],
-          }
-        : { log: [{ emit: 'event', level: 'query' }] },
-    );
-
-    const thresholdMs = Number(process.env.PRISMA_SLOW_QUERY_THRESHOLD_MS ?? '200');
-    const effectiveThreshold =
-      Number.isFinite(thresholdMs) && thresholdMs > 0 ? thresholdMs : 200;
-
-    (this as unknown as { $on: (event: string, cb: (e: { duration: number; query: string }) => void) => void }).$on(
-      'query',
-      (event) => {
-        if (event.duration >= effectiveThreshold) {
-          this.logger.warn(
-            `Slow Prisma query (${event.duration}ms >= ${effectiveThreshold}ms): ${event.query.slice(0, 200)}`,
-          );
-        }
-      },
-    );
+    super({
+      ...(url ? { datasources: { db: { url } } } : {}),
+      log: [
+        { emit: 'event', level: 'query' },
+        { emit: 'event', level: 'warn' },
+        { emit: 'event', level: 'error' },
+      ],
+    });
+    const sqlLogger = new Logger('SQL');
+    this.queryLogger = new QueryLogger(queryLoggerOptionsFromEnv(), sqlLogger);
+    const on = (this as unknown as { $on: (event: string, cb: (e: any) => void) => void }).$on.bind(this);
+    on('query', (e: QueryEvent) => this.queryLogger.record(e));
+    on('warn', (e: { message: string }) => sqlLogger.warn(e.message));
+    on('error', (e: { message: string }) => sqlLogger.error(e.message));
   }
 
   async onModuleInit() {

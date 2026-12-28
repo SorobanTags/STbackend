@@ -7,6 +7,8 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { SubmitQuizAttemptDto } from './dto/submit-quiz-attempt.dto';
 import { QuestionType } from '@prisma/client';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 export interface AnswerValidationResult {
   questionId: string;
@@ -194,10 +196,10 @@ export class QuizAttemptsService {
   /**
    * Attempt history for a student on a lesson (mirrors ExamsService.getAttemptHistory).
    */
-  async getAttemptHistory(studentId: string, lessonId: string) {
-    return this.prisma.quizAttempt.findMany({
+  async getAttemptHistory(studentId: string, lessonId: string, pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.quizAttempt, {
       where: { studentId, lessonId },
       orderBy: { attemptedAt: 'desc' },
-    });
+    }, pagination);
   }
 }

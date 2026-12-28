@@ -213,14 +213,13 @@ export class AnalyticsService {
     if (input.eventType) {
       where.eventType = input.eventType;
     }
-    }
 
     const [data, total] = await Promise.all([
       this.prisma.analyticsEvent.findMany({
         where,
+        orderBy: { occurredAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
-        orderBy: { createdAt: 'desc' },
       }),
       this.prisma.analyticsEvent.count({ where }),
     ]);
@@ -235,7 +234,4 @@ export class AnalyticsService {
       },
     };
   }
-        orderBy: { occurredAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
 }

@@ -167,7 +167,6 @@ export class EventsService implements OnModuleInit {
       }
     }
     this.isPolling = false;
-    }
   }
 
   // ----------------------------------------------------------

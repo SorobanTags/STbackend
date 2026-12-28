@@ -9,9 +9,17 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,3 +80,34 @@ jobs:
               -d '{"text":"Restore drill verification failed in ${{ github.repository }} (run ${{ github.run_id }})"}' \
               "${{ secrets.ALERT_WEBHOOK_URL }}"
           fi
+
+      # The migration history has no initial baseline, so `migrate deploy` cannot
+      # run on an empty database. Validate the schema by applying it directly.
+      - name: Apply Prisma schema to the test database
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/slbackend_test
+        run: npx prisma db push --skip-generate
+
+      - name: Build project
+        run: npm run build
+
+      - name: Run tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/slbackend_test
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          JWT_SECRET: test-secret
+          NODE_ENV: test
+        run: npm run test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose file
+        run: docker compose config --quiet
+
+      - name: Build production image
+        run: docker build -t stbackend:ci .

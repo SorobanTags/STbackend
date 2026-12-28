@@ -28,11 +28,32 @@ export class CacheService implements OnModuleDestroy {
 
   private hits = 0;
   private misses = 0;
+  private readonly redis: Redis;
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    const redisUrl = this.configService.get<string>('REDIS_URL');
+    this.redis = redisUrl
+      ? new Redis(redisUrl, { lazyConnect: true })
+      : new Redis({
+          host: this.configService.get<string>('REDIS_HOST', 'localhost'),
+          port: this.configService.get<number>('REDIS_PORT', 6379),
+          password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
+          lazyConnect: true,
+        });
+  }
+
+  async ping(): Promise<number> {
+    const startedAt = Date.now();
+    await this.redis.ping();
+    return Date.now() - startedAt;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.redis.quit();
+  }
 
   /**
    * Retrieves a value from the cache by key.

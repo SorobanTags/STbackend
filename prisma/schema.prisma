@@ -1,7 +1,3 @@
-// prisma/schema.prisma
-// SorobanLard — Database schema
-// Run: npx prisma migrate dev --name init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -11,454 +7,85 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// ============================================================
-// ENUMS
-// ============================================================
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-enum UserRole {
-  STUDENT
-  INSTRUCTOR
+  payouts   Payout[]
+  couponRedemptions CouponRedemption[]
+}
+
+enum Role {
+  USER
   ADMIN
 }
 
-enum CourseStatus {
-  DRAFT         // instructor editing, not yet submitted
-  PENDING       // submitted for admin review
-  ACTIVE        // approved and enrollable
-  PAUSED        // temporarily unavailable
-  ARCHIVED      // permanently removed
-}
+model Payout {
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  amountCents       Int
+  currency          String        @default("usd")
+  status            PayoutStatus  @default(PENDING)
+  idempotencyKey    String        @unique
+  attempts          Int           @default(0)
+  maxAttempts       Int           @default(5)
+  lastError         String?
+  nextRetryAt       DateTime?
+  transferId        String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
-enum EnrollmentStatus {
-  ACTIVE        // enrolled and learning
-  COMPLETED     // finished all lessons
-  REFUNDED      // refunded (edge case)
-}
+  attemptsLog       PayoutAttempt[]
 
-enum LessonType {
-  VIDEO
-  TEXT
-  QUIZ
-  ASSIGNMENT
-}
-
-enum QuestionType {
-  MULTIPLE_CHOICE
-  SINGLE_CHOICE
-  TRUE_FALSE
-  SHORT_ANSWER
-}
-
-enum CommentReviewStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-enum AssignmentStatus {
-  PENDING       // student not submitted yet
-  SUBMITTED     // student submitted, awaiting review
-  APPROVED      // instructor approved
-  REJECTED      // instructor rejected, student must resubmit
-}
-
-enum NotificationType {
-  COURSE_APPROVED
-  COURSE_REJECTED
-  ENROLLMENT_CONFIRMED
-  LESSON_UNLOCKED
-  ASSIGNMENT_SUBMITTED
-  ASSIGNMENT_APPROVED
-  ASSIGNMENT_REJECTED
-  COURSE_COMPLETED
-  CERTIFICATE_ISSUED
-  CERTIFICATE_REVOKED
-  NEW_ENROLLMENT        // for instructors
-  PAYMENT_RECEIVED      // for instructors
-  LIVE_SESSION_REMINDER // for scheduled live sessions
-  DISPUTE_FILED
-  DISPUTE_RESOLVED
-  KYC_APPROVED
-  KYC_REJECTED
-  PAYOUT_PROCESSED
-  PAYOUT_SCHEDULED
-  REFUND_REQUESTED
-  REFUND_APPROVED
-  REFUND_REJECTED
-  REFUND_PROCESSED
-  REFERRAL_REWARD_ISSUED
-  COURSE_INTEREST_REMINDER
-}
-
-enum RefundStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  PROCESSED
-}
-
-enum DiscountType {
-  PERCENTAGE
-  FIXED
-}
-
-enum DisputeStatus {
-  OPEN
-  UNDER_REVIEW
-  RESOLVED
-  REJECTED
-  CLOSED
-}
-
-enum DisputeReferenceType {
-  ENROLLMENT
-  PAYMENT
-}
-
-enum KycStatus {
-  PENDING
-  UNDER_REVIEW
-  APPROVED
-  REJECTED
-}
-
-enum KycDocumentType {
-  NATIONAL_ID
-  PASSPORT
-  DRIVERS_LICENSE
-  UTILITY_BILL
-  BANK_STATEMENT
-  OTHER
+  @@index([status, nextRetryAt])
+  @@index([userId, createdAt])
 }
 
 enum PayoutStatus {
   PENDING
   PROCESSING
-  COMPLETED
+  SUCCEEDED
   FAILED
 }
 
-enum PayoutFrequency {
-  WEEKLY
-  BIWEEKLY
-  MONTHLY
-}
-
-enum LiveSessionStatus {
-  SCHEDULED
-  RESCHEDULED
-  CANCELLED
-  COMPLETED
-}
-
-enum ReportTargetType {
-  COURSE
-  COMMENT
-  PROFILE
-}
-
-enum ReportCategory {
-  SPAM
-  HARASSMENT
-  HATE_SPEECH
-  MISINFORMATION
-  INAPPROPRIATE_CONTENT
-  SCAM_FRAUD
-  COPYRIGHT
-  OTHER
-}
-
-enum ReportSeverity {
-  LOW
-  MEDIUM
-  HIGH
-  CRITICAL
-}
-
-enum ReportStatus {
-  PENDING        // submitted, awaiting moderator review
-  UNDER_REVIEW   // a moderator has picked it up
-  RESOLVED       // action was taken on the target
-  DISMISSED      // reviewed, no action needed
-}
-
-enum FraudRiskLevel {
-  LOW       // score 0-39   — no action
-  MEDIUM    // score 40-69  — no action (internal logging only)
-  HIGH      // score 70-89  — enrollment flagged, proceeds normally
-  CRITICAL  // score 90-100 — enrollment blocked (automatic hold)
-}
-
-enum FraudFlagStatus {
-  OPEN      // flagged, awaiting admin review
-  HELD      // enrollment blocked by automatic hold
-  CLEARED   // admin reviewed — no fraud found
-  CONFIRMED // admin confirmed fraud — enrollment voided
-}
-
-enum ReferralStatus {
-  SIGNED_UP      // referred user registered with a valid code
-  CONVERTED      // referred user completed first enrollment
-}
-
-enum ReferralRewardStatus {
-  PENDING        // awaiting conversion before issuance
-  ISSUED         // discount available for use
-  REDEEMED       // applied to an enrollment
-  EXPIRED
-  CANCELLED
-}
-
-enum ReferralRewardKind {
-  REFERRER       // reward for the student who shared the code
-  REFEREE        // welcome discount for the new user
-}
-
-enum QuizSessionStatus {
-  IN_PROGRESS
-  COMPLETED
-  EXPIRED
-}
-
-enum SmsStatus {
-  PENDING
-  SENT
-  DELIVERED
-  FAILED
-}
-
-enum SmsTemplateKey {
-  ACCOUNT_VERIFICATION
-  ENROLLMENT_CONFIRMED
-  PAYMENT_RECEIVED
-  PASSWORD_RESET
-  GENERIC_ALERT
-}
-
-enum PointsActivityType {
-  DAILY_LOGIN
-  LESSON_COMPLETED
-  ASSIGNMENT_SUBMITTED
-  EXAM_PASSED
-  COURSE_COMPLETED
-}
-
-enum BadgeRequirementType {
-  LESSONS_COMPLETED
-  COURSES_COMPLETED
-  POINTS_EARNED
-}
-
-// ============================================================
-// MODELS
-// ============================================================
-
-model User {
-  id             String    @id @default(uuid())
-  stellarAddress String?   @unique
-  googleId       String?   @unique
-  email          String?   @unique
-  name           String?
-  bio            String?
-  avatarUrl      String?
-  role           UserRole  @default(STUDENT)
-  isVerified     Boolean   @default(false)
-  phoneNumber    String?
-  phoneCountryCode String?
-  isPhoneVerified Boolean  @default(false)
-  phoneVerifiedAt DateTime?
-  isBanned       Boolean   @default(false)
-  bannedAt       DateTime?
-  banReason      String?
-  isSuspended    Boolean   @default(false)
-  suspendedAt    DateTime?
-  suspendedUntil DateTime?
-  suspensionReason String?
-  twoFactorSecret        String?
-  twoFactorEnabled       Boolean   @default(false)
-  twoFactorEnabledAt     DateTime?
-  twoFactorRecoveryCodes String[]  @default([])
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-
-  // Relations
-  coursesCreated      Course[]              @relation("InstructorCourses")
-  enrollments         Enrollment[]
-  assignments         AssignmentSubmission[]
-  notifications       Notification[]
-  certificates        Certificate[]
-  certificatesRevoked Certificate[]         @relation("CertificatesRevoked")
-  examAttempts        ExamAttempt[]
-  quizAttempts        QuizAttempt[]
-  quizSessions        QuizSession[]
-  payouts             Payout[]              @relation("Payouts")
-  reportsFiled        AbuseReport[]         @relation("ReportsFiled")
-  reportsHandled      AbuseReport[]         @relation("ReportsHandled")
-  reviews             CourseReview[]
-  discussionComments  DiscussionComment[]
-  fraudFlags          EnrollmentFraudFlag[] @relation("StudentFraudFlags")
-  fraudReviewed       EnrollmentFraudFlag[] @relation("FraudReviewedBy")
-  refundRequests      Refund[]
-  bundlesCreated      Bundle[]              @relation("InstructorBundles")
-  bundleEnrollments   BundleEnrollment[]
-  invoices            Invoice[]
-  couponsCreated      Coupon[]              @relation("CouponCreator")
-  couponRedemptions   CouponRedemption[]    @relation("CouponRedemptions")
-  disputesFiled       Dispute[]             @relation("DisputesFiled")
-  disputesResolved    Dispute[]             @relation("DisputesResolved")
-  kycSubmissions      KycSubmission[]       @relation("KycSubmissions")
-  kycReviews          KycSubmission[]       @relation("KycReviews")
-  payoutSchedule      PayoutSchedule?       @relation("PayoutSchedule")
-  referralCode        ReferralCode?
-  referralsMade       Referral[]            @relation("ReferralsMade")
-  referralReceived    Referral?             @relation("ReferredBy")
-  referralRewards     ReferralReward[]      @relation("ReferralRewards")
-  deviceTokens        NotificationDeviceToken[]
-  notificationPreferences NotificationPreference[]
-  digestPreference    NotificationDigestPreference?
-  auditLogs           AdminAuditLog[]       @relation("AuditLogActor")
-  courseRestoreJobs   CourseRestoreJob[]    @relation("CourseRestoreRequester")
-  smsMessages         SmsMessage[]
-  wishlistItems       WishlistItem[]
-  points              UserPoints?
-  pointsAwards        PointsAward[]
-  questionsAsked      Question[]            @relation("QuestionsAsked")
-  answersGiven        Answer[]              @relation("AnswersGiven")
-  courseDrafts        CourseDraft[]         @relation("InstructorCourseDrafts")
-  refreshTokens       RefreshToken[]
-  learningPathsCreated LearningPath[]       @relation("LearningPathCreator")
-  phoneOtps            PhoneOtp[]           @relation("UserPhoneOtps")
-  sessions            Session[]             @relation("UserSessions")
-  badgesEarned        StudentBadge[]
-  dataExportJobs      DataExportJob[]       @relation("DataExportRequester")
-  courseBackups       CourseBackup[]        @relation("CourseBackupRequester")
-  leaderboardSnapshots LeaderboardSnapshot[]
-
-  @@map("users")
-}
-
-model RefreshToken {
-  id         String    @id @default(uuid())
-  userId     String
-  familyId   String
-  generation Int
-  tokenHash  String    @unique
-  expiresAt  DateTime
-  consumedAt DateTime?
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([familyId])
-  @@index([userId])
-  @@map("refresh_tokens")
-}
-
-model PhoneOtp {
-  id           String    @id @default(uuid())
-  userId       String
-  phoneNumber  String
-  countryCode  String
-  otp          String
-  attemptCount Int       @default(0)
-  expiresAt    DateTime
-  verifiedAt   DateTime?
-  isUsed       Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-
-  // Relations
-  user User @relation("UserPhoneOtps", fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@index([phoneNumber])
-  @@index([expiresAt])
-  @@index([isUsed])
-  @@map("phone_otp")
-}
-
-// Tracks an issued JWT so it can be listed and revoked per device (issue #69).
-model Session {
-  id           String    @id @default(uuid())
-  userId       String
-  jti          String    @unique // matches the `jti` claim embedded in the JWT
-  deviceLabel  String?   // parsed friendly label, e.g. "Chrome on Windows"
-  userAgent    String?
-  ipAddress    String?
-  createdAt    DateTime  @default(now())
-  lastActiveAt DateTime  @default(now())
-  expiresAt    DateTime
-  revokedAt    DateTime?
-
-  // Relations
-  user User @relation("UserSessions", fields: [userId], references: [id])
-
-  @@index([userId])
-  @@map("sessions")
-}
-
-model Course {
-  id                  String       @id  // matches on-chain course_id
-  instructorAddress   String
-  title               String
-  description         String?
-  category            String       // e.g. "Tailoring", "Makeup", "Baking"
-  level               String       @default("Beginner") // Beginner | Intermediate | Advanced
-  language            String       @default("English")
-  thumbnailUrl        String?
-  previewVideoUrl     String?
-  price               Decimal      // in USDC (human-readable, e.g. 50.00)
-  platformFeePercent  Int          @default(20)
-  status              CourseStatus @default(DRAFT)
-  totalLessons        Int          @default(0)
-  totalDuration       Int          @default(0) // minutes
-  totalEnrollments    Int          @default(0)
-  totalRevenue        Decimal      @default(0)
-  avgRating           Float        @default(0)
-  totalReviews        Int          @default(0)
-  txHash              String?      // on-chain registration tx
-  approvedAt          DateTime?
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
-
-  // Relations
-  instructor    User          @relation("InstructorCourses", fields: [instructorAddress], references: [stellarAddress])
-  modules       CourseModule[]
-  enrollments   Enrollment[]
-  certificates  Certificate[]
-  events        ChainEvent[]
-  exam          Exam?
-  liveSessions  LiveSession[]
-  reviews       CourseReview[]
-  bundleCourses BundleCourse[]
-  invoices      Invoice[]
-  coupons       Coupon[]
-  wishlistItems WishlistItem[]
-  tags          CourseTag[]
-  pathCourses   LearningPathCourse[]
-  prerequisites CoursePrerequisite[] @relation("CourseRequires") // this course requires them
-  unlocks       CoursePrerequisite[] @relation("CourseUnlocks")  // courses requiring this one
-  dripConfig    CourseDripConfig?
-  backups       CourseBackup[]
-  leaderboardSnapshots LeaderboardSnapshot[]
-
-  @@map("courses")
-}
-
-
-model CourseSearchTerm {
-  id             String   @id @default(uuid())
-  term           String   @unique
-  searchCount    Int      @default(0)
-  lastSearchedAt DateTime @default(now())
+model PayoutAttempt {
+  id             String   @id @default(cuid())
+  payoutId       String
+  payout         Payout   @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  attemptNumber  Int
+  idempotencyKey String
+  status         PayoutStatus
+  error          String?
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
 
-  @@index([searchCount])
-  @@index([lastSearchedAt])
-  @@map("course_search_terms")
+  @@unique([payoutId, attemptNumber])
+}
+
+model CourseModule {
+  id          String   @id @default(uuid())
+  courseId    String
+  title       String
+  position    Int      // ordering within the course
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  course   Course   @relation(fields: [courseId], references: [id])
+  lessons  Lesson[]
+
+  @@map("course_modules")
+}
+
+model Lesson {
+  id           String      @id @d
+  createdAt      DateTime @default(now())
+
+  @@unique([payoutId, attemptNumber])
 }
 
 model CourseModule {
@@ -571,6 +198,14 @@ model Assignment {
   title        String
   description  String
   instructions String?
+  // Grading scheme (#197)
+  maxScore           Int       @default(100)
+  passingScore       Int       @default(60)
+  /// [{ id, title, description?, maxPoints }]; points must add up to maxScore
+  rubric             Json?
+  dueAt              DateTime?
+  /// Percent of the earned score deducted per started day late (0 = no penalty)
+  latePenaltyPercent Int       @default(0)
   createdAt    DateTime @default(now())
 
   // Relations
@@ -590,10 +225,18 @@ model AssignmentSubmission {
   feedback     String?          // instructor feedback
   submittedAt  DateTime         @default(now())
   reviewedAt   DateTime?
+  // Grade (#197)
+  score        Float?           // final score after late penalty
+  rawScore     Float?           // score before late penalty
+  rubricScores Json?            // [{ criterionId, points, comment? }]
+  latePenalty  Float?           // points deducted for lateness
+  gradedBy     String?
+  gradedAt     DateTime?
 
   // Relations
   assignment Assignment @relation(fields: [assignmentId], references: [id])
   student    User       @relation(fields: [studentId], references: [id])
+  gradeEvents AssignmentGradeEvent[]
 
   @@unique([assignmentId, studentId])
   @@index([status])
@@ -631,6 +274,9 @@ model CourseDripConfig {
   courseId         String   @unique
   enabled          Boolean  @default(false)
   dripIntervalDays Int      @default(1)
+  /// Progressive enrollment (#209): lessons in a module stay locked until
+  /// every lesson in the earlier modules is completed.
+  requireModuleCompletion Boolean @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -773,6 +419,8 @@ model ChainEvent {
   eventName  String
   ledger     Int
   txHash     String
+  /// RPC event id ("<ledger>-<index>"); unique so a replayed event is stored and applied once (#212).
+  eventId    String?  @unique
   payload    Json
   processed  Boolean  @default(false)
   createdAt  DateTime @default(now())
@@ -794,6 +442,12 @@ model EventPollerCheckpoint {
   id                       String    @id @default(uuid())
   key                      String    @unique
   lastProcessedLedger      Int       @default(0)
+  /// Paging token of the last processed event; resumes mid-ledger after a restart (#212).
+  lastCursor               String?
+  /// Set when the checkpoint fell outside the RPC's retention window and events were skipped (#212).
+  lastGapFromLedger        Int?
+  lastGapToLedger          Int?
+  lastGapDetectedAt        DateTime?
   lastPolledAt             DateTime?
   lastWriteError           String?
   consecutiveWriteFailures Int       @default(0)
@@ -812,11 +466,13 @@ model Notification {
   data      Json?
   read      Boolean          @default(false)
   emailSent Boolean          @default(false)
+  dedupeKey String?          // set when the trigger can repeat (e.g. chain event replay)
   createdAt DateTime         @default(now())
 
   // Relations
   user User @relation(fields: [userId], references: [id])
 
+  @@unique([userId, dedupeKey])
   @@index([userId])
   @@index([read])
   @@map("notifications")
@@ -996,69 +652,31 @@ model Payout {
 // ============================================================
 
 model Coupon {
-  id              String       @id @default(uuid())
-  code            String       @unique
-  discountType    DiscountType
-  discountValue   Decimal      // percentage (0-100) or fixed USDC amount
-  maxRedemptions  Int?         // null = unlimited
-  redeemedCount   Int          @default(0)
-  minOrderAmount  Decimal?     // minimum cart total to apply coupon
-  expiresAt       DateTime?    // null = never expires
-  isActive        Boolean      @default(true)
-  createdById     String       // User (ADMIN or INSTRUCTOR) who created it
-  courseId        String?      // null = platform-wide, set = specific course only
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  id                String             @id @default(cuid())
+  code              String             @unique
+  perUserLimit      Int                @default(1)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
-  // Relations
-  createdBy   User          @relation("CouponCreator", fields: [createdById], references: [id])
-  course      Course?       @relation(fields: [courseId], references: [id])
-  redemptions CouponRedemption[]
-
-  @@map("coupons")
+  redemptions       CouponRedemption[]
 }
 
 model CouponRedemption {
-  id        String   @id @default(uuid())
-  couponId  String
-  userId    String
-  courseId  String
-  discount  Decimal  // actual discount amount applied
-  redeemedAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  couponId   String
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
 
-  // Relations
-  coupon Coupon @relation(fields: [couponId], references: [id])
-  user   User   @relation("CouponRedemptions", fields: [userId], references: [id])
-
-  @@unique([couponId, userId, courseId])
-  @@map("coupon_redemptions")
+  @@index([couponId, userId])
 }
 
-// ============================================================
-// DISPUTES
-// ============================================================
-
-model Dispute {
-  id             String               @id @default(uuid())
-  filedById      String               // student who filed
-  referenceType  DisputeReferenceType
-  referenceId    String               // enrollmentId or payment txHash
-  subject        String
-  description    String
-  status         DisputeStatus        @default(OPEN)
-  adminNotes     String?
-  resolvedById   String?              // admin who resolved
-  resolvedAt     DateTime?
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-
-  // Relations
-  filedBy    User  @relation("DisputesFiled", fields: [filedById], references: [id])
-  resolvedBy User? @relation("DisputesResolved", fields: [resolvedById], references: [id])
-
-  @@index([filedById])
-  @@index([status])
-  @@map("disputes")
+enum VideoTranscodeStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
 }
 
 // ============================================================
@@ -1098,7 +716,7 @@ model AbuseReport {
   status         ReportStatus     @default(PENDING)
   resolvedById   String?
   resolutionNote String?
-  resolvedAt     DateTime?
+  resolvedAt     DateTime
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -1118,6 +736,9 @@ model CourseReview {
   studentId String
   rating    Int      // 1-5
   comment   String?
+  /// Soft delete (#205); excluded from listings and the course rating.
+  deletedAt DateTime?
+  deletedBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1127,6 +748,7 @@ model CourseReview {
 
   @@unique([courseId, studentId])
   @@index([courseId])
+  @@index([deletedAt])
   @@map("course_reviews")
 }
 
@@ -1261,7 +883,7 @@ model EnrollmentFraudFlag {
   status            FraudFlagStatus @default(OPEN)
   reviewedById      String?
   reviewNotes       String?
-  reviewedAt        DateTime?
+  reviewedAt        DateTime
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -1415,16 +1037,31 @@ model Referral {
 
 model ReferralReward {
   id            String               @id @default(uuid())
-  referralId    String
-  beneficiaryId String
-  kind          ReferralRewardKind
-  discountType  DiscountType         @default(PERCENTAGE)
-  discountValue Decimal
-  status        ReferralRewardStatus @default(PENDING)
-  enrollmentId  String?
-  issuedAt      DateTime?
-  redeemedAt    DateTime?
-  expiresAt     DateTime?
+  videoId       String               @unique
+  /// "ffmpeg" (local worker) or "external" (TRANSCODE_SERVICE_URL)
+  provider      String
+  status        VideoTranscodeStatus @default(QUEUED)
+  progress      Int                  @default(0)
+  sourcePath    String
+  queueJobId    String?
+  externalJobId String?              @unique
+  /// { "<preset>": { url, originUrl, cdnUrl, ... } }
+  variants      Json?
+  failureReason String?
+  complete
+  id            String               @id @default(uuid())
+  videoId       String               @unique
+  /// "ffmpeg" (local worker) or "external" (TRANSCODE_SERVICE_URL)
+  provider      String
+  status        VideoTranscodeStatus @default(QUEUED)
+  progress      Int                  @default(0)
+  sourcePath    String
+  queueJobId    String?
+  externalJobId String?              @unique
+  /// { "<preset>": { url, originUrl, cdnUrl, ... } }
+  variants      Json?
+  failureReason String?
+  completedAt   DateTime?
   createdAt     DateTime             @default(now())
   updatedAt     DateTime             @updatedAt
 
@@ -1636,252 +1273,74 @@ model CourseRestoreJob {
   requester User @relation("CourseRestoreRequester", fields: [requestedBy], references: [id])
 
   @@index([status])
-  @@index([scheduledFor])
-  @@index([requestedBy])
-  @@map("course_restore_jobs")
+  @@map("video_transcodes")
 }
 
-// ============================================================
-// COURSE DATA BACKUPS
-// ============================================================
+/// Admin pause state for a @Cron job (#203). Read on boot so a paused job
+/// stays paused across restarts and deploys.
+model ScheduledTaskState {
+  name      String    @id
+  paused    Boolean   @default(false)
+  pausedBy  String?
+  pausedAt  DateTime?
+  reason    String?
+  updatedAt DateTime  @updatedAt
 
-enum CourseBackupStatus {
-  PENDING
+  @@map("scheduled_task_states")
+}
+
+enum UploadedFileStatus {
+  PENDING      // stored in quarantine, waiting for the file-processing queue
   PROCESSING
-  COMPLETED
-  FAILED
+  READY        // scanned clean and published to its final location
+  QUARANTINED  // malware found; file deleted
+  FAILED       // processing failed after all retries
 }
 
-model CourseBackup {
-  id               String             @id @default(uuid())
-  courseId         String
-  version          Int                @default(1)
-  status           CourseBackupStatus @default(PENDING)
-  isAutomatic      Boolean            @default(false)
-  requestedBy      String?            // user ID who requested the backup (null if automatic/scheduled)
-  payload          Json?              // the exported course structure and content
-  fileSizeBytes    Int?
-  checksum         String?            // SHA256 checksum of payload for integrity
-  isComplete       Boolean            @default(true)
-  validationReport Json?              // validation report on completeness and structure
-  errorMessage     String?
-  downloadCount    Int                @default(0)
-  lastDownloadedAt DateTime?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+/// An upload handled by the file-processing queue (#207).
+model UploadedFile {
+  id            String             @id @default(uuid())
+  ownerId       String
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  subfolder     String
+  /// Where the file sits while it waits for processing (not publicly served).
+  pendingPath   String
+  /// Public path once READY, e.g. /uploads/resources/<id>.pdf
+  originUrl     String?
+  status        UploadedFileStatus @default(PENDING)
+  sha256        String?
+  width         Int?
+  height        Int?
+  failureReason String?
+  queueJobId    String?
+  processedAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
-  course           Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  requester        User?              @relation("CourseBackupRequester", fields: [requestedBy], references: [id])
-
-  @@unique([courseId, version])
-  @@index([courseId])
+  @@index([ownerId])
   @@index([status])
-  @@index([requestedBy])
-  @@index([createdAt])
-  @@map("course_backups")
+  @@map("uploaded_files")
 }
 
-// ============================================================
-// COURSE AUTOSAVE DRAFTS
-// ============================================================
+/// Audit trail of every grade and regrade (#197).
+model AssignmentGradeEvent {
+  id           String   @id @default(uuid())
+  submissionId String
+  gradedBy     String
+  score        Float
+  rawScore     Float
+  latePenalty  Float    @default(0)
+  rubricScores Json?
+  feedback     String
+  passed       Boolean
+  /// Set when an already graded submission is graded again
+  regradeReason String?
+  createdAt    DateTime @default(now())
 
-model CourseDraft {
-  id                String   @id @default(uuid())
-  courseId          String?
-  instructorId      String
-  instructorAddress String
-  title             String?
-  data              Json
-  version           Int      @default(1)
-  lastSavedAt       DateTime @default(now())
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  submission AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
-  instructor User @relation("InstructorCourseDrafts", fields: [instructorId], references: [id], onDelete: Cascade)
-
-  @@index([instructorId])
-  @@index([courseId])
-  @@index([lastSavedAt])
-  @@map("course_drafts")
-}
-
-// ============================================================
-// LEARNING PATHS
-// ============================================================
-
-enum LearningPathStatus {
-  DRAFT      // admin still curating courses and order
-  PUBLISHED  // visible to students for enrollment
-  ARCHIVED   // retired from student listings
-}
-
-model LearningPath {
-  id           String             @id @default(uuid())
-  title        String
-  slug         String             @unique // normalised, URL-safe identifier
-  description  String?
-  thumbnailUrl String?
-  status       LearningPathStatus @default(DRAFT)
-  createdById  String
-  publishedAt  DateTime?
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
-
-  // Relations
-  createdBy User                 @relation("LearningPathCreator", fields: [createdById], references: [id])
-  courses   LearningPathCourse[]
-
-  @@index([status])
-  @@index([createdById])
-  @@map("learning_paths")
-}
-
-model LearningPathCourse {
-  id       String @id @default(uuid())
-  pathId   String
-  courseId String
-  position Int    // ordering within the path (0-based)
-
-  // Relations
-  path   LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
-  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
-
-  @@unique([pathId, courseId])
-  @@unique([pathId, position])
-  @@index([pathId])
-  @@index([courseId])
-  @@map("learning_path_courses")
-}
-
-// ============================================================
-// COURSE PREREQUISITES
-// ============================================================
-
-model CoursePrerequisite {
-  id             String @id @default(uuid())
-  courseId       String // course that REQUIRES the prerequisite
-  prerequisiteId String // course that must be COMPLETED first
-
-  // Relations
-  course       Course @relation("CourseRequires", fields: [courseId], references: [id], onDelete: Cascade)
-  prerequisite Course @relation("CourseUnlocks", fields: [prerequisiteId], references: [id], onDelete: Cascade)
-
-  @@unique([courseId, prerequisiteId])
-  @@index([courseId])
-  @@index([prerequisiteId])
-  @@map("course_prerequisites")
-}
-
-// ============================================================
-// PRIVACY — GDPR DATA EXPORT (Issue #73)
-// ============================================================
-
-enum DataExportJobStatus {
-  PENDING     // request accepted, export not started yet
-  PROCESSING  // data is being compiled across modules
-  COMPLETED   // export file is ready for download
-  FAILED      // compilation failed; errorMessage explains why
-  EXPIRED     // retention window elapsed; file was destroyed
-}
-
-model DataExportJob {
-  id             String              @id @default(uuid())
-  userId         String
-  status         DataExportJobStatus @default(PENDING)
-  payload        Json?
-  fileSizeBytes  Int?
-  checksum       String?
-  errorMessage   String?
-  requestedAt    DateTime            @default(now())
-  startedAt      DateTime?
-  completedAt    DateTime?
-  expiresAt      DateTime?
-  downloadCount  Int                 @default(0)
-  lastDownloadAt DateTime?
-
-  // Relations
-  user User @relation("DataExportRequester", fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@index([status])
-  @@index([expiresAt])
-  @@map("data_export_jobs")
-}
-
-// ============================================================
-// BILLING — admin-configurable regional tax rates
-// ============================================================
-
-model TaxRate {
-  id          String   @id @default(uuid())
-  region      String   @unique // ISO country code, "EU", or "DEFAULT" (fallback)
-  ratePercent Decimal  @db.Decimal(5, 2)
-  description String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@map("tax_rates")
-}
-
-// ============================================================
-// GAMIFICATION — Leaderboard Snapshots
-// ============================================================
-
-model LeaderboardSnapshot {
-  id         String   @id @default(uuid())
-  scope      String   // "GLOBAL" | "COURSE"
-  courseId   String?
-  userId     String
-  rank       Int
-  points     Int      @default(0)
-  previousRank Int?
-  computedAt DateTime @default(now())
-
-  // Relations
-  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  course Course? @relation(fields: [courseId], references: [id], onDelete: Cascade)
-
-  @@index([scope, courseId])
-  @@index([userId])
-  @@map("leaderboard_snapshots")
-}
-
-enum CronJobStatus {
-  RUNNING
-  SUCCESS
-  FAILED
-  SKIPPED
-}
-
-model FeatureFlag {
-  id              String   @id @default(uuid())
-  key             String   @unique
-  description     String?
-  enabled         Boolean  @default(false)
-  rolloutPercent  Int      @default(100)
-  allowedRoles    String[] @default([])
-  allowedUserIds  String[] @default([])
-  metadata        Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  @@map("feature_flags")
-}
-
-model CronJobRun {
-  id         String        @id @default(uuid())
-  jobName    String
-  status     CronJobStatus @default(RUNNING)
-  startedAt  DateTime      @default(now())
-  finishedAt DateTime?
-  durationMs Int?
-  message    String?
-  error      String?
-  metadata   Json?
-
-  @@index([jobName])
-  @@index([startedAt])
-  @@index([status])
-  @@map("cron_job_runs")
+  @@index([submissionId, createdAt])
+  @@map("assignment_grade_events")
 }

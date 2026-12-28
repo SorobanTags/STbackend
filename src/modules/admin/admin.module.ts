@@ -5,6 +5,8 @@ import { ImpersonationController } from './impersonation.controller';
 import { ImpersonationService } from './impersonation.service';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { AdminExportController } from './admin-export.controller';
+import { AdminExportService } from './admin-export.service';
 
 @Module({
   imports: [
@@ -17,8 +19,8 @@ import { DashboardService } from './dashboard.service';
       }),
     }),
   ],
-  controllers: [ImpersonationController, DashboardController],
-  providers: [ImpersonationService, DashboardService],
+  controllers: [ImpersonationController, DashboardController, AdminExportController],
+  providers: [ImpersonationService, DashboardService, AdminExportService],
   exports: [ImpersonationService, DashboardService],
 })
 export class AdminModule {}

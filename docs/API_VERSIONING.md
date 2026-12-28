@@ -82,6 +82,26 @@ update the affected Swagger operation with `@deprecated`.
 
 ### 2. Emit deprecation headers
 
+Mark the handler (or a whole controller) with the decorator from
+`src/common/versioning/api-version.ts`:
+
+```ts
+@Get('old-endpoint')
+@Deprecated({
+  since: '2027-01-01',
+  sunset: '2027-04-01',
+  replacement: '/api/v1/new-endpoint',
+  link: 'https://github.com/SorobanTags/STbackend/issues/NNN',
+  kind: 'standard', // 'critical' (180 days) for money/enrollment/certificate/auth/contract, 'security' (7 days)
+})
+```
+
+The decorator checks the minimum notice period (§3) when the module loads, so a
+too-short window fails at boot and in tests. The global `ApiVersionInterceptor`
+then adds the headers below to every response, logs each call (route, user
+agent, user) for §4, and once the Sunset date passes answers `410 Gone` with
+the replacement (§5, step 1). Removing the handler afterwards is still manual.
+
 While an endpoint is deprecated but still functional, include the following
 response headers on every call:
 
@@ -162,8 +182,14 @@ Rules:
 
 - Swagger is served at `/docs` and the OpenAPI document at `/docs-json`.
   `DocumentBuilder.setVersion('1.0')` must be bumped for each new major version.
-- Responses may include `X-API-Version: v1` in future middleware; clients should
-  not depend on it until it is documented.
+- Every response carries `X-API-Version: v1` (derived from `API_PREFIX`).
+- A client may send `X-API-Version` or `Accept-Version` (`1`, `v1`, `1.3`); a
+  major version this deployment doesn't serve gets `400` with
+  `supportedVersions`. Omitting the header is always fine.
+- `GET /api/v1/meta/api-versions` (public) returns the current and supported
+  versions and every route marked deprecated, with its Sunset date and
+  replacement. `GET /api/v1/meta/api-versions/usage` (admin) shows calls to
+  deprecated routes on that instance since it started.
 - Webhook receivers should treat the API version and webhook payload version as
   separate: payloads may carry an explicit `version` field, while the webhook
   URL remains stable unless a new provider route is required.

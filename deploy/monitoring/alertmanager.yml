@@ -1,0 +1,8 @@
+route:
+  receiver: default
+  group_by: [alertname]
+  repeat_interval: 4h
+receivers:
+  - name: default
+    webhook_configs:
+      - url_file: /run/secrets/alert_webhook_url

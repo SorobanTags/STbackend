@@ -371,6 +371,12 @@ export class EnvironmentVariables {
   RATE_LIMIT_EXEMPT_IPS?: string;
 
   // ----------------------------------------------------------
+  // Audit logging
+  // ----------------------------------------------------------
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'AUDIT_LOG_RETENTION_DAYS must be numeric' })
+  AUDIT_LOG_RETENTION_DAYS?: string;
+
   // Public endpoint rate limiting (issue #183)
   // ----------------------------------------------------------
   @IsOptional()

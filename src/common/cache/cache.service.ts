@@ -6,6 +6,9 @@ import { REDIS_CLIENT } from './cache.constants';
 
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
+const DEFAULT_DISPUTE_SLA_HOURS = 48;
+const DISPUTE_SLA_INDEX_KEY = 'disputes:sla:open';
+const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 
 export interface CacheStats {
   hits: number;
@@ -23,28 +26,14 @@ export interface InvalidateNamespaceOptions {
   maxKeys?: number;
 }
 
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
+const DISPUTE_SLA_INDEX_KEY = 'disputes:sla:open';
+const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return null;
-      }
-      this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
+export interface CacheHealth {
+  status: 'up' | 'down';
+  services: {
+    redis: ServiceHealth;
+  };
 }
 
 @Injectable()
@@ -56,6 +45,7 @@ export class CacheService {
   constructor(
     private readonly cache: Cache,
     private readonly configService: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -129,6 +119,151 @@ export class CacheService {
       : DEFAULT_INVALIDATE_MAX_KEYS;
   }
 
+  private resolveHealthTimeoutMs(): number {
+    const configured = this.configService?.get<string | number>(
+      'CACHE_HEALTH_TIMEOUT_MS',
+    );
+    const parsed = Number(configured);
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_HEALTH_TIMEOUT_MS;
+  }
+
+  /**
+   * Checks the health of the backing Redis service by issuing a PING with a
+   * bounded timeout. Never throws; failures are reported as `status: 'down'`.
+   */
+  async checkRedisHealth(): Promise<ServiceHealth> {
+    const timeoutMs = this.resolveHealthTimeoutMs();
+    const startedAt = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const ping = this.redis.ping();
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Redis health check timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      });
+      const result = await Promise.race([ping, timeout]);
+      if (result !== 'PONG') {
+        throw new Error(`Unexpected Redis PING response: ${String(result)}`);
+      }
+      return { status: 'up', latencyMs: Date.now() - startedAt };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Redis health check failed: ${message}`);
+      return { status: 'down', latencyMs: Date.now() - startedAt, error: message };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  /**
+   * Aggregates external service health checks for the cache layer. Overall
+   * status is `up` only when every dependency reports `up`.
+   */
+  async checkHealth(): Promise<CacheHealth> {
+    const redis = await this.checkRedisHealth();
+    const services = { redis };
+    const status = Object.values(services).every((s) => s.status === 'up')
+      ? 'up'
+      : 'down';
+    return { status, services };
+  }
+
+  /**
+   * Returns the configured dispute SLA window in milliseconds.
+   * Configurable via DISPUTE_SLA_HOURS (defaults to 48 hours).
+   */
+  getDisputeSlaMs(): number {
+    const configured = this.configService?.get<string | number>(
+      'DISPUTE_SLA_HOURS',
+    );
+    const parsed = Number(configured);
+    const hours = Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_DISPUTE_SLA_HOURS;
+    return hours * 60 * 60 * 1000;
+  }
+
+  /**
+   * Registers an open dispute so its age can be tracked for SLA escalation
+   * and metrics. Stores the opened-at timestamp in a Redis sorted set.
+   */
+  async trackOpenDispute(disputeId: string, openedAt: Date = new Date()): Promise<void> {
+    try {
+      await this.redis.zadd(DISPUTE_SLA_INDEX_KEY, openedAt.getTime(), disputeId);
+    } catch (err) {
+      this.logger.warn(`Failed to track open dispute ${disputeId}: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Removes a dispute from SLA tracking once it is resolved.
+   */
+  async untrackOpenDispute(disputeId: string): Promise<void> {
+    try {
+      await this.redis.zrem(DISPUTE_SLA_INDEX_KEY, disputeId);
+    } catch (err) {
+      this.logger.warn(`Failed to untrack dispute ${disputeId}: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Returns open disputes whose age exceeds the configured SLA window.
+   */
+  async getOverdueDisputes(now: Date = new Date()): Promise<string[]> {
+    const cutoff = now.getTime() - this.getDisputeSlaMs();
+    try {
+      return await this.redis.zrangebyscore(DISPUTE_SLA_INDEX_KEY, '-inf', cutoff);
+    } catch (err) {
+      this.logger.warn(`Failed to fetch overdue disputes: ${(err as Error).message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Computes open-age metrics for unresolved disputes.
+   */
+  async getDisputeSlaMetrics(now: Date = new Date()): Promise<DisputeSlaMetrics> {
+    const nowMs = now.getTime();
+    const slaMs = this.getDisputeSlaMs();
+    try {
+      const entries = await this.redis.zrange(DISPUTE_SLA_INDEX_KEY, 0, -1, 'WITHSCORES');
+      let openCount = 0;
+      let overdueCount = 0;
+      let oldestOpenAgeMs = 0;
+      let totalAgeMs = 0;
+      for (let i = 0; i < entries.length; i += 2) {
+        const openedAt = Number(entries[i + 1]);
+        if (!Number.isFinite(openedAt)) {
+          continue;
+        }
+        const ageMs = Math.max(0, nowMs - openedAt);
+        openCount += 1;
+        totalAgeMs += ageMs;
+        if (ageMs > oldestOpenAgeMs) {
+          oldestOpenAgeMs = ageMs;
+        }
+        if (ageMs > slaMs) {
+          overdueCount += 1;
+        }
+      }
+      return {
+        openCount,
+        overdueCount,
+        oldestOpenAgeMs,
+        averageOpenAgeMs: openCount === 0 ? 0 : totalAgeMs / openCount,
+      };
+    } catch (err) {
+      this.logger.warn(`Failed to compute dispute SLA metrics: ${(err as Error).message}`);
+      return { openCount: 0, overdueCount: 0, oldestOpenAgeMs: 0, averageOpenAgeMs: 0 };
+    }
+  }
+
   /**
    * Returns cache hit/miss statistics.
    *
@@ -192,7 +327,6 @@ export class CacheService {
     }
 
     return deleted;
-  }
   }
 
   /**

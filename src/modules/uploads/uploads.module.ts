@@ -6,6 +6,8 @@ import { CdnController } from './cdn.controller';
 import { VirusScanService } from './virus-scan.service';
 import { VideoTranscodeService, VideoTranscodeProcessor, TRANSCODE_QUEUE } from './video-transcode.service';
 import { VideoThumbnailService } from './video-thumbnail.service';
+import { VideoTranscodeController } from './video-transcode.controller';
+import { ExternalTranscodeClient } from './external-transcode.client';
 
 @Module({
   imports: [
@@ -13,13 +15,14 @@ import { VideoThumbnailService } from './video-thumbnail.service';
       name: TRANSCODE_QUEUE,
     }),
   ],
-  controllers: [CdnController],
+  controllers: [CdnController, VideoTranscodeController],
   providers: [
     UploadsService,
     CdnService,
     VirusScanService,
     VideoTranscodeService,
     VideoTranscodeProcessor,
+    ExternalTranscodeClient,
     VideoThumbnailService,
   ],
   exports: [

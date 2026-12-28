@@ -1,6 +1,9 @@
-// dto/revenue-report-query.dto.ts — issue #62: revenue report API
+// dto/revenue-report-query.dto.ts — issues #62 and #211: revenue report API
 import { IsOptional, IsDateString, IsString, IsIn } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+export const REVENUE_GROUP_BY = ['day', 'week', 'month'] as const;
+export type RevenueGroupBy = (typeof REVENUE_GROUP_BY)[number];
 
 export class RevenueReportQueryDto {
   @ApiPropertyOptional({ description: 'Start of the reporting period (ISO date). Must be paired with endDate.' })
@@ -27,4 +30,12 @@ export class RevenueReportQueryDto {
   @IsOptional()
   @IsIn(['json', 'csv'])
   format?: 'json' | 'csv';
+
+  @ApiPropertyOptional({
+    enum: REVENUE_GROUP_BY,
+    description: 'Add a `series` of totals per day, ISO week (starting Monday) or month, in UTC',
+  })
+  @IsOptional()
+  @IsIn(REVENUE_GROUP_BY as unknown as string[])
+  groupBy?: RevenueGroupBy;
 }

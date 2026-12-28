@@ -15,6 +15,11 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
     },
     chainEvent: {
       create: jest.fn(),
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    course: {
+      updateMany: jest.fn(),
     },
   };
 
@@ -137,7 +142,8 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
       expect(mockPrisma.eventPollerCheckpoint.upsert).not.toHaveBeenCalled();
       expect(loggerErrorSpy).toHaveBeenCalled();
       const statusAfterFailure = await service.getCheckpointStatus();
-      expect(statusAfterFailure.lastProcessedLedger).toBe(100);
+      // Unchanged from the cold start (tip 100 - COLD_START_LOOKBACK).
+      expect(statusAfterFailure.lastProcessedLedger).toBe(90);
 
       mockStellar.fetchContractEvents.mockResolvedValueOnce([]);
       await service.pollEvents();
@@ -297,6 +303,158 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
       );
       const status = await service.getCheckpointStatus();
       expect(status.lastProcessedLedger).toBe(490);
+    });
+  });
+
+  // ----------------------------------------------------------
+  // Issue #212 — no missed events across restarts
+  // ----------------------------------------------------------
+  describe('restart safety (Issue #212)', () => {
+    const ev = (ledger: number, index: number, course = `C-${ledger}-${index}`) => ({
+      id: `${ledger}-${index}`,
+      pagingToken: `${ledger}-${index}`,
+      ledger,
+      topic: ['course_paused'],
+      value: course,
+      txHash: `tx-${ledger}-${index}`,
+    });
+
+    beforeEach(async () => {
+      mockPrisma.eventPollerCheckpoint.findUnique.mockResolvedValue(null);
+      mockStellar.getLatestLedger.mockResolvedValue(100);
+      await service.onModuleInit();
+      jest.clearAllMocks();
+      mockPrisma.eventPollerCheckpoint.upsert.mockResolvedValue({});
+      mockPrisma.chainEvent.create.mockResolvedValue({});
+      mockPrisma.chainEvent.findUnique.mockResolvedValue(null);
+      mockPrisma.chainEvent.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.course.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('follows the cursor across pages so a ledger split between pages is read in full', async () => {
+      const firstPage = Array.from({ length: 100 }, (_, i) => ev(95, i));
+      const secondPage = [ev(95, 100), ev(95, 101)];
+      mockStellar.fetchContractEvents
+        .mockResolvedValueOnce(firstPage)
+        .mockResolvedValueOnce(secondPage);
+
+      await service.pollEvents();
+
+      expect(mockStellar.fetchContractEvents).toHaveBeenNthCalledWith(1, 90, null);
+      expect(mockStellar.fetchContractEvents).toHaveBeenNthCalledWith(2, 96, '95-99');
+      expect(mockPrisma.course.updateMany).toHaveBeenCalledTimes(102);
+      const status = await service.getCheckpointStatus();
+      expect(status.cursor).toBe('95-101');
+      expect(mockPrisma.eventPollerCheckpoint.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: expect.objectContaining({ lastCursor: '95-101' }) }),
+      );
+    });
+
+    it('resumes from the persisted cursor after a restart', async () => {
+      mockPrisma.eventPollerCheckpoint.findUnique.mockResolvedValue({
+        key: EVENT_POLLER_CHECKPOINT_KEY,
+        lastProcessedLedger: 96,
+        lastCursor: '95-99',
+      });
+      mockStellar.getLatestLedger.mockResolvedValue(120);
+      await service.onModuleInit();
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(95, 100)]);
+
+      await service.pollEvents();
+
+      expect(mockStellar.fetchContractEvents).toHaveBeenCalledWith(96, '95-99');
+      expect((await service.getCheckpointStatus()).cursor).toBe('95-100');
+    });
+
+    it('stops at a failing event and retries it on the next poll instead of skipping it', async () => {
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(101, 0), ev(101, 1), ev(102, 0)]);
+      mockPrisma.course.updateMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockRejectedValueOnce(new Error('db blip'));
+
+      await service.pollEvents();
+
+      // Progress stops after 101-0; the checkpoint still records it.
+      expect((await service.getCheckpointStatus()).cursor).toBe('101-0');
+      expect(mockPrisma.eventPollerCheckpoint.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: expect.objectContaining({ lastCursor: '101-0' }) }),
+      );
+
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(101, 1), ev(102, 0)]);
+      await service.pollEvents();
+
+      expect(mockStellar.fetchContractEvents).toHaveBeenLastCalledWith(102, '101-0');
+      expect((await service.getCheckpointStatus()).cursor).toBe('102-0');
+    });
+
+    it('does not apply an event twice when it is replayed after a crash', async () => {
+      mockPrisma.chainEvent.findUnique.mockResolvedValue({ eventId: '103-0', processed: true });
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(103, 0)]);
+
+      await service.pollEvents();
+
+      expect(mockPrisma.course.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.chainEvent.create).not.toHaveBeenCalled();
+      expect((await service.getCheckpointStatus()).cursor).toBe('103-0');
+    });
+
+    it('applies an event that was stored but not finished before a crash', async () => {
+      mockPrisma.chainEvent.findUnique.mockResolvedValue({ eventId: '104-0', processed: false });
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(104, 0)]);
+
+      await service.pollEvents();
+
+      expect(mockPrisma.chainEvent.create).not.toHaveBeenCalled();
+      expect(mockPrisma.course.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.chainEvent.updateMany).toHaveBeenCalledWith({
+        where: { eventId: '104-0' },
+        data: { processed: true },
+      });
+    });
+
+    it('stores new events with their RPC id and marks them processed', async () => {
+      mockStellar.fetchContractEvents.mockResolvedValue([ev(105, 2)]);
+
+      await service.pollEvents();
+
+      expect(mockPrisma.chainEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ eventId: '105-2', ledger: 105 }),
+      });
+      expect(mockPrisma.chainEvent.updateMany).toHaveBeenCalledWith({
+        where: { eventId: '105-2' },
+        data: { processed: true },
+      });
+    });
+
+    it('jumps to the oldest retained ledger and records a gap when the checkpoint is too old', async () => {
+      mockStellar.fetchContractEvents
+        .mockRejectedValueOnce(new Error('startLedger must be within the ledger range: 500 - 9000'))
+        .mockResolvedValueOnce([ev(500, 0)]);
+
+      await service.pollEvents();
+
+      expect(mockStellar.fetchContractEvents).toHaveBeenNthCalledWith(2, 500, null);
+      const status = await service.getCheckpointStatus();
+      expect(status.lastGap).toEqual(
+        expect.objectContaining({ fromLedger: 90, toLedger: 499 }),
+      );
+      expect(status.cursor).toBe('500-0');
+      expect(mockPrisma.eventPollerCheckpoint.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ lastGapFromLedger: 90, lastGapToLedger: 499 }),
+        }),
+      );
+    });
+
+    it('does not treat unrelated RPC errors as a retention gap', async () => {
+      mockStellar.fetchContractEvents.mockRejectedValueOnce(new Error('socket hang up'));
+
+      await service.pollEvents();
+
+      const status = await service.getCheckpointStatus();
+      expect(status.lastGap).toBeNull();
+      expect(status.lastProcessedLedger).toBe(90);
+      expect(mockPrisma.eventPollerCheckpoint.upsert).not.toHaveBeenCalled();
     });
   });
 });

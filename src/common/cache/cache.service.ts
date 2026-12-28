@@ -8,6 +8,7 @@ const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
 const DEFAULT_DISPUTE_SLA_HOURS = 48;
 const DISPUTE_SLA_INDEX_KEY = 'disputes:sla:open';
+const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 
 export interface CacheStats {
   hits: number;
@@ -25,35 +26,14 @@ export interface InvalidateNamespaceOptions {
   maxKeys?: number;
 }
 
-export interface DisputeSlaMetrics {
-  openCount: number;
-  overdueCount: number;
-  oldestOpenAgeMs: number;
-  averageOpenAgeMs: number;
-}
+const DISPUTE_SLA_INDEX_KEY = 'disputes:sla:open';
+const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
-
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return null;
-      }
-      this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
+export interface CacheHealth {
+  status: 'up' | 'down';
+  services: {
+    redis: ServiceHealth;
+  };
 }
 
 @Injectable()
@@ -65,6 +45,7 @@ export class CacheService {
   constructor(
     private readonly cache: Cache,
     private readonly configService: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -136,6 +117,61 @@ export class CacheService {
     return Number.isFinite(parsed) && parsed > 0
       ? parsed
       : DEFAULT_INVALIDATE_MAX_KEYS;
+  }
+
+  private resolveHealthTimeoutMs(): number {
+    const configured = this.configService?.get<string | number>(
+      'CACHE_HEALTH_TIMEOUT_MS',
+    );
+    const parsed = Number(configured);
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_HEALTH_TIMEOUT_MS;
+  }
+
+  /**
+   * Checks the health of the backing Redis service by issuing a PING with a
+   * bounded timeout. Never throws; failures are reported as `status: 'down'`.
+   */
+  async checkRedisHealth(): Promise<ServiceHealth> {
+    const timeoutMs = this.resolveHealthTimeoutMs();
+    const startedAt = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const ping = this.redis.ping();
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Redis health check timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      });
+      const result = await Promise.race([ping, timeout]);
+      if (result !== 'PONG') {
+        throw new Error(`Unexpected Redis PING response: ${String(result)}`);
+      }
+      return { status: 'up', latencyMs: Date.now() - startedAt };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Redis health check failed: ${message}`);
+      return { status: 'down', latencyMs: Date.now() - startedAt, error: message };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  /**
+   * Aggregates external service health checks for the cache layer. Overall
+   * status is `up` only when every dependency reports `up`.
+   */
+  async checkHealth(): Promise<CacheHealth> {
+    const redis = await this.checkRedisHealth();
+    const services = { redis };
+    const status = Object.values(services).every((s) => s.status === 'up')
+      ? 'up'
+      : 'down';
+    return { status, services };
   }
 
   /**

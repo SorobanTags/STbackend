@@ -4,11 +4,12 @@ import { NotificationsService } from './notifications.service';
 import { NotificationsController } from './notifications.controller';
 import { QueueModule } from '../../common/queue/queue.module';
 import { NotificationEmailProcessor } from './notification-email.processor';
+import { SmsService } from './sms.service';
 
 @Module({
   imports: [QueueModule],
-  providers: [NotificationsService, NotificationEmailProcessor],
+  providers: [NotificationsService, NotificationEmailProcessor, SmsService],
   controllers: [NotificationsController],
-  exports: [NotificationsService],
+  exports: [NotificationsService, SmsService],
 })
 export class NotificationsModule {}

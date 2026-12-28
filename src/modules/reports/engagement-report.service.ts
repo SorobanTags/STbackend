@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   EngagementReportQueryDto,
@@ -224,7 +225,7 @@ export class EngagementReportService {
 
   private resolvePeriod(dto: EngagementReportQueryDto): ResolvedPeriod {
     const from = dto.from ? new Date(dto.from) : null;
-    const to = dto.to ? new Date(dto.to) : null;
+    const to = dto.to ? parseRangeEnd(dto.to) : null;
 
     if (from && Number.isNaN(from.getTime())) {
       throw new BadRequestException('from is not a valid date');

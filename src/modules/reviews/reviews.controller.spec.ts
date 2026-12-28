@@ -54,8 +54,8 @@ describe('ReviewsController', () => {
   });
 
   it('adminDeleteReview delegates with reviewId', () => {
-    controller.adminDeleteReview('r1');
-    expect(mockReviewsService.adminDeleteReview).toHaveBeenCalledWith('r1');
+    controller.adminDeleteReview('r1', 'admin-1');
+    expect(mockReviewsService.adminDeleteReview).toHaveBeenCalledWith('r1', 'admin-1');
   });
 
   describe('guard wiring', () => {

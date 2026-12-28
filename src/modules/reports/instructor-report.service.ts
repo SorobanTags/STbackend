@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { InstructorReportQueryDto } from './dto/instructor-report-query.dto';
 
@@ -81,6 +82,7 @@ export class InstructorReportService {
       this.prisma.courseReview.aggregate({
         where: {
           courseId: { in: courseIds },
+          deletedAt: null,
           ...this.dateFilter('createdAt', period),
         },
         _avg: { rating: true },
@@ -168,7 +170,7 @@ export class InstructorReportService {
           where: { status: 'COMPLETED', ...this.dateFilter('enrolledAt', period) },
         }),
         this.prisma.courseReview.aggregate({
-          where: this.dateFilter('createdAt', period),
+          where: { ...this.dateFilter('createdAt', period), deletedAt: null },
           _avg: { rating: true },
         }),
       ]);
@@ -192,7 +194,7 @@ export class InstructorReportService {
 
   private resolvePeriod(dto: InstructorReportQueryDto): ResolvedPeriod {
     const from = dto.from ? new Date(dto.from) : null;
-    const to = dto.to ? new Date(dto.to) : null;
+    const to = dto.to ? parseRangeEnd(dto.to) : null;
 
     if (from && Number.isNaN(from.getTime())) {
       throw new BadRequestException('from is not a valid date');

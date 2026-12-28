@@ -50,8 +50,8 @@ describe('KycController', () => {
 
   it('findMy delegates to service', async () => {
     mockKycService.findMySubmissions.mockResolvedValue([]);
-    expect(await controller.findMy('inst-1')).toEqual([]);
-    expect(mockKycService.findMySubmissions).toHaveBeenCalledWith('inst-1');
+    expect(await controller.findMy('inst-1', { page: 2 })).toEqual([]);
+    expect(mockKycService.findMySubmissions).toHaveBeenCalledWith('inst-1', { page: 2 });
   });
 
   it('getMyStatus delegates to service', async () => {

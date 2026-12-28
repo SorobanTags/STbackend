@@ -3,8 +3,10 @@ import {
   Injectable, NotFoundException, ForbiddenException,
   ConflictException, BadRequestException, Logger,
 } from '@nestjs/common';
+import { addUtcDays } from '../../common/utils/date.util';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StellarService } from '../../common/stellar/stellar.service';
+import { StellarIntegrationError } from '../../common/stellar/stellar-errors';
 import { RefundStatus, EnrollmentStatus, UserRole } from '@prisma/client';
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { ApproveRefundDto } from './dto/approve-refund.dto';
@@ -61,8 +63,7 @@ export class RefundsService {
       throw new ConflictException('A refund request is already in progress for this enrollment');
     }
 
-    const windowEnd = new Date(enrollment.enrolledAt);
-    windowEnd.setDate(windowEnd.getDate() + REFUND_ELIGIBILITY_WINDOW_DAYS);
+    const windowEnd = addUtcDays(enrollment.enrolledAt, REFUND_ELIGIBILITY_WINDOW_DAYS);
     if (new Date() > windowEnd) {
       throw new BadRequestException(
         `Refund eligibility window (${REFUND_ELIGIBILITY_WINDOW_DAYS} days from enrollment) has expired`,
@@ -207,9 +208,21 @@ export class RefundsService {
       );
     }
 
-    const txStatus = await this.stellar.getTransactionStatus(dto.txHash);
-    if (txStatus && !txStatus.successful) {
-      throw new BadRequestException('The provided refund transaction did not succeed on-chain');
+    // Never mark a refund processed without confirming the transaction: an
+    // unreachable RPC used to come back as null and skip this check (#247).
+    let txStatus: { status: string; successful: boolean };
+    try {
+      txStatus = await this.stellar.getTransactionStatus(dto.txHash);
+    } catch (error) {
+      if (error instanceof StellarIntegrationError) throw error.toHttpException();
+      throw error;
+    }
+    if (!txStatus.successful) {
+      throw new BadRequestException(
+        txStatus.status === 'NOT_FOUND'
+          ? 'The provided refund transaction was not found on-chain'
+          : 'The provided refund transaction did not succeed on-chain',
+      );
     }
 
     const enrollment = await this.prisma.enrollment.findUniqueOrThrow({

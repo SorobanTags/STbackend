@@ -216,8 +216,27 @@ next tick, so no events are skipped, even inside one busy ledger.
 }
 ```
 
+### Poller lag metric
+
+The poller exposes a gauge metric for how far behind the latest ledger it is:
+
+```
+event_poller_lag_ledgers
+```
+
+It is computed as `latestLedger - lastProcessedLedger` (clamped at 0) after each
+poll, where `latestLedger` comes from `getLatestLedger()`. A value of `0` means
+the poller is caught up to the chain tip.
+
+**Recommended alert threshold:** alert when `event_poller_lag_ledgers > 100`
+for more than 2 minutes. At the 5-second poll cadence this indicates the poller
+is stalled, the RPC is failing, or a handler is repeatedly failing and blocking
+checkpoint advancement. A sustained lag above 100 ledgers also risks falling
+outside the Soroban RPC event retention window.
+
 Alert on:
 
+- `event_poller_lag_ledgers > 100` for 2m — poller is falling behind the chain tip.
 - `healthy: false` / `consecutiveWriteFailures > 0` — checkpoint cannot be persisted.
 - `lastPolledAt` older than a few minutes — the process or scheduler is stalled.
 - `lastProcessedLedger` stuck while the chain tip advances — RPC or handler failure.

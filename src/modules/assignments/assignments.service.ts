@@ -1,6 +1,6 @@
 // assignments.service.ts
 import {
-  Injectable, NotFoundException, ForbiddenException, Logger,
+  Injectable, NotFoundException, ForbiddenException, ConflictException, Logger,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -82,29 +82,50 @@ export class AssignmentsService {
     submissionUrl: string,
     notes?: string,
   ) {
-    const existing = await this.prisma.assignmentSubmission.findUnique({
-      where: { assignmentId_studentId: { assignmentId, studentId } },
-    });
+    // A resubmission starts a fresh grading cycle, so the previous verdict is
+    // cleared. The status filter keeps this atomic: an approval that lands
+    // first can never be overwritten back to SUBMITTED.
+    const resubmit = () =>
+      this.prisma.assignmentSubmission.updateMany({
+        where: { assignmentId, studentId, status: { not: AssignmentStatus.APPROVED } },
+        data: {
+          submissionUrl,
+          notes: notes ?? null,
+          status: AssignmentStatus.SUBMITTED,
+          submittedAt: new Date(),
+          feedback: null,
+          reviewedAt: null,
+        },
+      });
 
-    if (existing && existing.status === AssignmentStatus.APPROVED) {
-      throw new ForbiddenException('Assignment already approved — cannot resubmit');
+    let { count } = await resubmit();
+    if (count === 0) {
+      try {
+        await this.prisma.assignmentSubmission.create({
+          data: {
+            assignmentId,
+            studentId,
+            submissionUrl,
+            notes,
+            status: AssignmentStatus.SUBMITTED,
+          },
+        });
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'P2003') {
+          throw new NotFoundException('Assignment not found');
+        }
+        if ((error as { code?: string })?.code !== 'P2002') throw error;
+        // A row exists: either it is approved, or a concurrent first
+        // submission just created it and can still be updated.
+        ({ count } = await resubmit());
+        if (count === 0) {
+          throw new ForbiddenException('Assignment already approved — cannot resubmit');
+        }
+      }
     }
 
-    const submission = await this.prisma.assignmentSubmission.upsert({
+    const submission = await this.prisma.assignmentSubmission.findUniqueOrThrow({
       where: { assignmentId_studentId: { assignmentId, studentId } },
-      create: {
-        assignmentId,
-        studentId,
-        submissionUrl,
-        notes,
-        status: AssignmentStatus.SUBMITTED,
-      },
-      update: {
-        submissionUrl,
-        notes,
-        status: AssignmentStatus.SUBMITTED,
-        submittedAt: new Date(),
-      },
       include: {
         assignment: {
           include: { lesson: { include: { module: { include: { course: true } } } } },
@@ -169,13 +190,27 @@ export class AssignmentsService {
       }
     }
 
-    const updated = await this.prisma.assignmentSubmission.update({
-      where: { id: submissionId },
+    // Only the submission version the reviewer loaded may be graded. Matching on
+    // submittedAt as well as status rejects double reviews and reviews of work
+    // that was resubmitted in the meantime.
+    const { count } = await this.prisma.assignmentSubmission.updateMany({
+      where: {
+        id: submissionId,
+        status: AssignmentStatus.SUBMITTED,
+        submittedAt: submission.submittedAt,
+      },
       data: {
         status:     approved ? AssignmentStatus.APPROVED : AssignmentStatus.REJECTED,
         feedback,
         reviewedAt: new Date(),
       },
+    });
+    if (count === 0) {
+      throw new ConflictException('Submission is not awaiting review — reload and try again');
+    }
+
+    const updated = await this.prisma.assignmentSubmission.findUniqueOrThrow({
+      where: { id: submissionId },
     });
 
     // Notify student

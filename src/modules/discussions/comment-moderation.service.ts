@@ -3,7 +3,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { ReviewCommentDto } from './dto/review-comment.dto';
 import { CommentReviewStatus } from '@prisma/client';
-import Filter from 'bad-words';
+import Filter = require('bad-words');
 
 @Injectable()
 export class CommentModerationService {

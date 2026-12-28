@@ -217,7 +217,7 @@ Behavior:
 - First submission creates a row with `status = SUBMITTED`.
 - A resubmission (`SUBMITTED` or `REJECTED`, same student + assignment) replaces
   `submissionUrl`/`notes`, sets `status = SUBMITTED`, and refreshes `submittedAt`.
-  Previous feedback is left untouched until the next review.
+  Previous `feedback` and `reviewedAt` are cleared for the new grading cycle.
 - An `APPROVED` submission cannot be resubmitted.
 - The instructor is notified (`ASSIGNMENT_SUBMITTED`) if a user with the course's
   `instructorAddress` exists.
@@ -227,7 +227,7 @@ Behavior:
 | Status | Reason |
 |---|---|
 | `403 Forbidden` | Submission is already `APPROVED` |
-| `404 Not Found` | Assignment does not exist (Prisma relation failure) |
+| `404 Not Found` | Assignment does not exist |
 
 > Note: this route uses an inline body type rather than a DTO class, so the
 > global `ValidationPipe` does not enforce field validation here. Clients should
@@ -283,13 +283,13 @@ Behavior:
 | `403 Forbidden` | Not instructor/admin, or instructor does not own the course |
 | `404 Not Found` | Submission does not exist |
 | `400 Bad Request` | `approved` not boolean, or feedback empty/too long |
+| `409 Conflict` | Submission is not `SUBMITTED`, or was resubmitted while being reviewed |
 
 **Ownership rule:** a non-admin must match
 `Course.instructorAddress === user.id` **or** `Course.instructor.id === user.id`.
 
-> There is no state guard on review: the service will update a submission even
-> if it is already `APPROVED` or `REJECTED`. Clients should only review
-> `SUBMITTED` items from the pending list.
+> Only `SUBMITTED` work can be reviewed. The check and the update are one atomic
+> write, so concurrent reviews cannot both succeed.
 
 ---
 

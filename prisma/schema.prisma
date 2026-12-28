@@ -65,6 +65,10 @@ model PayoutAttempt {
 
   @@unique([payoutId, attemptNumber])
 }
+  createdAt      DateTime @default(now())
+
+  @@unique([payoutId, attemptNumber])
+}
 
 model CourseModule {
   id          String   @id @default(uuid())
@@ -99,6 +103,7 @@ model CourseModule {
   // Relations
   course   Course   @relation(fields: [courseId], references: [id])
   lessons  Lesson[]
+  @@index([courseId])
 
   @@map("course_modules")
 }
@@ -129,6 +134,7 @@ model Lesson {
   questions   Question[]
   dripConfig  LessonDripConfig?
   dripUnlocks EnrollmentLessonUnlock[]
+  @@index([moduleId])
 
   @@map("lessons")
 }
@@ -240,6 +246,7 @@ model AssignmentSubmission {
 
   @@unique([assignmentId, studentId])
   @@index([status])
+  @@index([studentId])
   @@map("assignment_submissions")
 }
 
@@ -266,6 +273,7 @@ model Enrollment {
 
   @@unique([studentId, courseId])
   @@index([studentId, enrolledAt])
+  @@index([courseId])
   @@map("enrollments")
 }
 
@@ -315,6 +323,7 @@ model EnrollmentLessonUnlock {
   @@unique([enrollmentId, lessonId])
   @@index([enrollmentId])
   @@index([unlockAt])
+  @@index([lessonId])
   @@map("enrollment_lesson_unlocks")
 }
 
@@ -332,6 +341,7 @@ model WishlistItem {
 
   @@unique([studentId, courseId])
   @@index([studentId])
+  @@index([courseId])
   @@map("wishlist_items")
 }
 
@@ -350,6 +360,7 @@ model LessonProgress {
   lesson     Lesson     @relation(fields: [lessonId], references: [id])
 
   @@unique([enrollmentId, lessonId])
+  @@index([lessonId])
   @@map("lesson_progress")
 }
 
@@ -375,6 +386,8 @@ model Certificate {
   share     CertificateShare?
 
   @@index([revokedById])
+  @@index([studentId])
+  @@index([courseId])
   @@map("certificates")
 }
 
@@ -577,6 +590,7 @@ model ExamAttempt {
   student     User     @relation(fields: [studentId], references: [id])
 
   @@index([examId, studentId])
+  @@index([studentId])
   @@map("exam_attempts")
 }
 
@@ -644,6 +658,7 @@ model Payout {
 
   @@index([instructorId])
   @@index([status])
+  @@index([scheduleId])
   @@map("payouts")
 }
 
@@ -658,7 +673,14 @@ model Coupon {
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
 
-  redemptions       CouponRedemption[]
+  // Relations
+  createdBy   User          @relation("CouponCreator", fields: [createdById], references: [id])
+  course      Course?       @relation(fields: [courseId], references: [id])
+  redemptions CouponRedemption[]
+  @@index([createdById])
+  @@index([courseId])
+
+  @@map("coupons")
 }
 
 model CouponRedemption {
@@ -669,7 +691,14 @@ model CouponRedemption {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now())
 
+  // Relations
+  coupon Coupon @relation(fields: [couponId], references: [id])
+  user   User   @relation("CouponRedemptions", fields: [userId], references: [id])
+
+  @@unique([couponId, userId, courseId])
+  @@index([userId])
   @@index([couponId, userId])
+  @@map("coupon_redemptions")
 }
 
 enum VideoTranscodeStatus {
@@ -677,6 +706,35 @@ enum VideoTranscodeStatus {
   PROCESSING
   READY
   FAILED
+}
+
+// ============================================================
+// DISPUTES
+// ============================================================
+
+model Dispute {
+  id             String               @id @default(uuid())
+  filedById      String               // student who filed
+  referenceType  DisputeReferenceType
+  referenceId    String               // enrollmentId or payment txHash
+  subject        String
+  description    String
+  status         DisputeStatus        @default(OPEN)
+  adminNotes     String?
+  resolvedById   String?              // admin who resolved
+  resolvedAt     DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  // Relations
+  filedBy    User  @relation("DisputesFiled", fields: [filedById], references: [id])
+  resolvedBy User? @relation("DisputesResolved", fields: [resolvedById], references: [id])
+
+  @@index([filedById])
+  @@index([status])
+  @@index([resolvedById])
+  @@map("disputes")
+}
 }
 
 // ============================================================
@@ -702,6 +760,7 @@ model KycSubmission {
 
   @@index([instructorId])
   @@index([status])
+  @@index([reviewedById])
   @@map("kyc_submissions")
 }
 
@@ -727,6 +786,7 @@ model AbuseReport {
   @@index([targetType, targetId])
   @@index([status])
   @@index([reporterId])
+  @@index([resolvedById])
   @@map("abuse_reports")
 }
 
@@ -748,6 +808,7 @@ model CourseReview {
 
   @@unique([courseId, studentId])
   @@index([courseId])
+  @@index([studentId])
   @@index([deletedAt])
   @@map("course_reviews")
 }
@@ -813,6 +874,7 @@ model StudentBadge {
 
   @@unique([studentId, badgeId])
   @@index([studentId, awardedAt])
+  @@index([badgeId])
   @@map("student_badges")
 }
 
@@ -831,6 +893,7 @@ model Question {
   answers Answer[]
 
   @@index([lessonId])
+  @@index([authorId])
   @@map("questions")
 }
 
@@ -848,6 +911,7 @@ model Answer {
   author   User     @relation("AnswersGiven", fields: [authorId], references: [id])
 
   @@index([questionId])
+  @@index([authorId])
   @@map("answers")
 }
 
@@ -895,6 +959,7 @@ model EnrollmentFraudFlag {
   @@index([studentId])
   @@index([status])
   @@index([riskLevel])
+  @@index([reviewedById])
   @@map("enrollment_fraud_flags")
 }
 
@@ -953,6 +1018,7 @@ model BundleCourse {
   course Course @relation(fields: [courseId], references: [id])
 
   @@unique([bundleId, courseId])
+  @@index([courseId])
   @@map("bundle_courses")
 }
 
@@ -969,6 +1035,7 @@ model BundleEnrollment {
   student User   @relation(fields: [studentId], references: [id])
 
   @@unique([bundleId, studentId])
+  @@index([studentId])
   @@map("bundle_enrollments")
 }
 
@@ -987,6 +1054,8 @@ model Invoice {
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
   student    User       @relation(fields: [studentId], references: [id])
   course     Course     @relation(fields: [courseId], references: [id])
+  @@index([studentId])
+  @@index([courseId])
 
   @@map("invoices")
 }
@@ -1032,6 +1101,7 @@ model Referral {
 
   @@index([referrerId])
   @@index([status])
+  @@index([referralCodeId])
   @@map("referrals")
 }
 
@@ -1360,4 +1430,187 @@ model AssignmentGradeEvent {
 
   @@index([submissionId, createdAt])
   @@map("assignment_grade_events")
+}
+
+// ============================================================
+// LEARNING PATHS
+// ============================================================
+
+enum LearningPathStatus {
+  DRAFT      // admin still curating courses and order
+  PUBLISHED  // visible to students for enrollment
+  ARCHIVED   // retired from student listings
+}
+
+model LearningPath {
+  id           String             @id @default(uuid())
+  title        String
+  slug         String             @unique // normalised, URL-safe identifier
+  description  String?
+  thumbnailUrl String?
+  status       LearningPathStatus @default(DRAFT)
+  createdById  String
+  publishedAt  DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  // Relations
+  createdBy User                 @relation("LearningPathCreator", fields: [createdById], references: [id])
+  courses   LearningPathCourse[]
+
+  @@index([status])
+  @@index([createdById])
+  @@map("learning_paths")
+}
+
+model LearningPathCourse {
+  id       String @id @default(uuid())
+  pathId   String
+  courseId String
+  position Int    // ordering within the path (0-based)
+
+  // Relations
+  path   LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([pathId, courseId])
+  @@unique([pathId, position])
+  @@index([pathId])
+  @@index([courseId])
+  @@map("learning_path_courses")
+}
+
+// ============================================================
+// COURSE PREREQUISITES
+// ============================================================
+
+model CoursePrerequisite {
+  id             String @id @default(uuid())
+  courseId       String // course that REQUIRES the prerequisite
+  prerequisiteId String // course that must be COMPLETED first
+
+  // Relations
+  course       Course @relation("CourseRequires", fields: [courseId], references: [id], onDelete: Cascade)
+  prerequisite Course @relation("CourseUnlocks", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, prerequisiteId])
+  @@index([courseId])
+  @@index([prerequisiteId])
+  @@map("course_prerequisites")
+}
+
+// ============================================================
+// PRIVACY — GDPR DATA EXPORT (Issue #73)
+// ============================================================
+
+enum DataExportJobStatus {
+  PENDING     // request accepted, export not started yet
+  PROCESSING  // data is being compiled across modules
+  COMPLETED   // export file is ready for download
+  FAILED      // compilation failed; errorMessage explains why
+  EXPIRED     // retention window elapsed; file was destroyed
+}
+
+model DataExportJob {
+  id             String              @id @default(uuid())
+  userId         String
+  status         DataExportJobStatus @default(PENDING)
+  payload        Json?
+  fileSizeBytes  Int?
+  checksum       String?
+  errorMessage   String?
+  requestedAt    DateTime            @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  expiresAt      DateTime?
+  downloadCount  Int                 @default(0)
+  lastDownloadAt DateTime?
+
+  // Relations
+  user User @relation("DataExportRequester", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("data_export_jobs")
+}
+
+// ============================================================
+// BILLING — admin-configurable regional tax rates
+// ============================================================
+
+model TaxRate {
+  id          String   @id @default(uuid())
+  region      String   @unique // ISO country code, "EU", or "DEFAULT" (fallback)
+  ratePercent Decimal  @db.Decimal(5, 2)
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("tax_rates")
+}
+
+// ============================================================
+// GAMIFICATION — Leaderboard Snapshots
+// ============================================================
+
+model LeaderboardSnapshot {
+  id         String   @id @default(uuid())
+  scope      String   // "GLOBAL" | "COURSE"
+  courseId   String?
+  userId     String
+  rank       Int
+  points     Int      @default(0)
+  previousRank Int?
+  computedAt DateTime @default(now())
+
+  // Relations
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course? @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([scope, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("leaderboard_snapshots")
+}
+
+enum CronJobStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+model FeatureFlag {
+  id              String   @id @default(uuid())
+  key             String   @unique
+  description     String?
+  enabled         Boolean  @default(false)
+  rolloutPercent  Int      @default(100)
+  allowedRoles    String[] @default([])
+  allowedUserIds  String[] @default([])
+  metadata        Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("feature_flags")
+}
+
+model CronJobRun {
+  id         String        @id @default(uuid())
+  jobName    String
+  status     CronJobStatus @default(RUNNING)
+  startedAt  DateTime      @default(now())
+  finishedAt DateTime?
+  durationMs Int?
+  message    String?
+  error      String?
+  metadata   Json?
+
+  @@index([jobName])
+  @@index([startedAt])
+  @@index([status])
+  @@map("cron_job_runs")
+}
 }

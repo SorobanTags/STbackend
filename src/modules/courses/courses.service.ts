@@ -118,6 +118,8 @@ export class CoursesService {
       data: { status: CourseStatus.PENDING, txHash: txHash ?? course.txHash },
     });
 
+    await this.invalidateCourseCaches();
+
     // Notify all admins (simplified — notify the single admin address)
     this.logger.log(`Course ${courseId} submitted for review`);
     return updated;
@@ -138,6 +140,8 @@ export class CoursesService {
       data: { status: CourseStatus.ACTIVE, approvedAt: new Date() },
     });
 
+    await this.invalidateCourseCaches();
+
     // Index the approved course into the search engine
     await this.indexCourseForSearch(updated.id);
     this.logger.log(`Course ${courseId} approved by admin ${adminId}`);
@@ -157,7 +161,6 @@ export class CoursesService {
     }
 
     this.logger.log(`Course approved: ${courseId}`);
-    await this.invalidateCourseCaches();
     return updated;
   }
 
@@ -398,13 +401,15 @@ export class CoursesService {
 
   async updateStats(courseId: string, delta: { enrollments?: number; revenue?: number }) {
     await this.findOne(courseId);
-    return this.prisma.course.update({
+    const updated = await this.prisma.course.update({
       where: { id: courseId },
       data: {
         totalEnrollments: { increment: delta.enrollments ?? 0 },
         totalRevenue:     { increment: delta.revenue ?? 0 },
       },
     });
+    await this.invalidateCourseCaches();
+    return updated;
   }
 
   // ----------------------------------------------------------

@@ -1,5 +1,6 @@
 // revenue-report.service.ts — issues #62 and #211: platform, per-instructor and per-course revenue reports
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { parseRangeEnd } from '../../common/utils/date.util';
 import { RefundStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RevenueGroupBy, RevenueReportQueryDto } from './dto/revenue-report-query.dto';
@@ -126,6 +127,23 @@ export class RevenueReportService {
   async generateForInstructor(instructorAddress: string | null | undefined, query: RevenueReportQueryDto) {
     if (!instructorAddress) {
       throw new BadRequestException('Your account has no Stellar address, so it owns no courses');
+    }
+    this.validatePeriod(query.startDate, query.endDate);
+    if (query.courseId) {
+      const course = await this.prisma.course.findUnique({ where: { id: query.courseId } });
+      if (!course || course.instructorAddress !== instructorAddress) {
+        throw new NotFoundException('Course not found');
+      }
+    }
+    return this.build({ ...query, instructorId: undefined }, instructorAddress);
+  }
+
+  private async build(query: RevenueReportQueryDto, instructorAddress?: string) {
+    const where: any = {
+      status: { not: EnrollmentStatus.REFUNDED },
+    };
+    if (startDate && endDate) {
+      where.enrolledAt = { gte: new Date(startDate), lte: parseRangeEnd(endDate) };
     }
     this.validatePeriod(query.startDate, query.endDate);
     if (query.courseId) {

@@ -130,7 +130,7 @@ describe('SearchService', () => {
     prisma.courseSearchTerm.findMany.mockResolvedValue([]);
     prisma.course.findMany.mockResolvedValue([]);
 
-    await expect(service.autocomplete('rust')).resolves.toBeDefined();
+    await expect(service.recordSearchTerm('rust')).resolves.toBeUndefined();
 
     expect(prisma.courseSearchTerm.update).toHaveBeenCalledWith({
       where: { term: 'rust' },

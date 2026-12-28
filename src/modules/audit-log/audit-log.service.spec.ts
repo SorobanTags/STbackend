@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { AuditLogService } from './audit-log.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { AuditAction, AuditTargetType } from '@prisma/client';
+import { AuditAction, AuditOutcome, AuditTargetType } from '@prisma/client';
 
 describe('AuditLogService', () => {
   let service: AuditLogService;
@@ -54,6 +54,8 @@ describe('AuditLogService', () => {
         targetId: dto.targetId,
         metadata: null,
         ipAddress: dto.ipAddress,
+        outcome: AuditOutcome.SUCCESS,
+        correlationId: undefined,
       };
 
       mockPrisma.adminAuditLog.create.mockResolvedValue(expectedCreate);
@@ -62,6 +64,49 @@ describe('AuditLogService', () => {
 
       expect(prisma.adminAuditLog.create).toHaveBeenCalledWith({ data: expectedCreate });
       expect(result).toEqual(expectedCreate);
+    });
+
+    it('redacts sensitive metadata and sanitizes log injection characters', async () => {
+      mockPrisma.adminAuditLog.create.mockResolvedValue({ id: 'log-1' });
+
+      await service.createEntry('admin\n1', {
+        action: AuditAction.ADMIN_ACTION_FAILED,
+        targetType: AuditTargetType.ADMIN_ACTION,
+        targetId: 'target\r\n1',
+        outcome: AuditOutcome.FAILURE,
+        correlationId: 'corr\n1',
+        metadata: {
+          password: 'plain-secret',
+          nested: { accessToken: 'token-value', reason: 'bad\ninput' },
+        },
+      });
+
+      expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actorId: 'admin 1',
+          targetId: 'target 1',
+          correlationId: 'corr 1',
+          outcome: AuditOutcome.FAILURE,
+          metadata: {
+            password: '[REDACTED]',
+            nested: {
+              accessToken: '[REDACTED]',
+              reason: 'bad input',
+            },
+          },
+        }),
+      });
+    });
+
+    it('returns safely when audit persistence fails', async () => {
+      mockPrisma.adminAuditLog.create.mockRejectedValue(new Error('database unavailable'));
+
+      await expect(service.createEntry('admin-1', {
+        action: AuditAction.AUTHORIZATION_DENIED,
+        targetType: AuditTargetType.AUTHORIZATION,
+        targetId: 'course-1',
+        outcome: AuditOutcome.DENIED,
+      })).resolves.toBeNull();
     });
   });
 
@@ -93,6 +138,8 @@ describe('AuditLogService', () => {
       targetId: id,
       metadata: null,
       ipAddress: '127.0.0.1',
+      outcome: AuditOutcome.SUCCESS,
+      correlationId: 'corr-1',
       createdAt: new Date('2024-01-01T00:00:00.000Z'),
     });
 

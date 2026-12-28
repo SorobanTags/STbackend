@@ -190,9 +190,6 @@ describe('ExamsService', () => {
       expect(mockPrisma.examAttempt.create).not.toHaveBeenCalled();
     });
 
-      expect(mockPrisma.examAttempt.create).not.toHaveBeenCalled();
-    });
-
     it('should record passed: true when score equals passingScore exactly', async () => {
       // 1 out of 2 questions correct → 50 points; passingScore = 50
       const questions = [
@@ -305,7 +302,6 @@ describe('ExamsService', () => {
       ).rejects.toThrow(BadRequestException);
 
       expect(mockPrisma.examAttempt.create).not.toHaveBeenCalled();
-    });
     });
   });
 

@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { QueueService } from '../../common/queue/queue.service';
 import { NotificationsService } from './notifications.service';
@@ -174,6 +174,24 @@ describe('NotificationsService', () => {
       });
     });
 
+    it('returns the stored notification without re-sending on a duplicate key (issue #216)', async () => {
+      mockPrisma.notification.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' }),
+      );
+      mockPrisma.notification.findUnique.mockResolvedValue({ id: 'notif-0' });
+
+      const result = await service.notifyUser(
+        'user-1', NotificationType.COURSE_COMPLETED, 'T', 'M', {}, 'course-completed:c1',
+      );
+
+      expect(result).toEqual({ id: 'notif-0' });
+      expect(mockPrisma.notification.findUnique).toHaveBeenCalledWith({
+        where: { userId_dedupeKey: { userId: 'user-1', dedupeKey: 'course-completed:c1' } },
+      });
+      expect(mockQueueService.enqueueNotificationEmail).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     it('falls back to every channel enabled when the type has no stored preference', async () => {
       mockPrisma.notificationPreference.findMany.mockImplementation(async (args: any) =>
         args?.select
@@ -249,7 +267,28 @@ describe('NotificationsService', () => {
         'Your course is live',
       );
 
-      expect(result).toEqual({ id: 'notif-1', read: false, emailJobId: undefined });
+      expect(result).toEqual({
+        id: 'notif-1',
+        read: false,
+        emailJobId: undefined,
+        emailError: 'queue unavailable',
+      });
+    });
+
+    it('fails the email job when the SMTP server rejects the recipient', async () => {
+      mockSendMail.mockResolvedValueOnce({ rejected: ['user@example.com'] });
+      mockPrisma.notification.update.mockClear();
+
+      await expect(
+        service.processEmailJob({
+          notificationId: 'notif-1',
+          to: 'user@example.com',
+          subject: 'S',
+          text: 'T',
+          type: NotificationType.COURSE_APPROVED,
+        }),
+      ).rejects.toThrow('rejected');
+      expect(mockPrisma.notification.update).not.toHaveBeenCalled();
     });
 
     it('swallows persistence errors instead of throwing', async () => {

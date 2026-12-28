@@ -15,6 +15,7 @@ import { LiveSessionsService } from './live-sessions.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('live-sessions')
 @Controller('live-sessions')
@@ -54,8 +55,9 @@ export class LiveSessionsController {
   async getUpcomingSessions(
     @Query('courseId') courseId?: string,
     @Query('instructorAddress') instructorAddress?: string,
+    @Query() pagination: PaginationQueryDto = {},
   ) {
-    return this.liveSessionsService.getUpcomingSessions(courseId, instructorAddress);
+    return this.liveSessionsService.getUpcomingSessions(courseId, instructorAddress, pagination);
   }
 
   @ApiOperation({ summary: 'Get a live session by id' })

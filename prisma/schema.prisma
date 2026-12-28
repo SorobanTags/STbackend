@@ -82,6 +82,28 @@ model CourseModule {
 }
 
 model Lesson {
+  id           String      @id @d
+  createdAt      DateTime @default(now())
+
+  @@unique([payoutId, attemptNumber])
+}
+
+model CourseModule {
+  id          String   @id @default(uuid())
+  courseId    String
+  title       String
+  position    Int      // ordering within the course
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  course   Course   @relation(fields: [courseId], references: [id])
+  lessons  Lesson[]
+
+  @@map("course_modules")
+}
+
+model Lesson {
   id           String      @id @default(uuid())
   moduleId     String
   title        String
@@ -639,10 +661,376 @@ enum VideoTranscodeStatus {
   FAILED
 }
 
-/// One transcode of an uploaded video (#208). Written by the BullMQ worker
-/// for local ffmpeg jobs and by POST /webhooks/transcode for an external
-/// transcoding service, so the result survives Redis job eviction.
-model VideoTranscode {
+// ============================================================
+// KYC (Know Your Customer — instructor identity verification)
+// ============================================================
+
+model KycSubmission {
+  id             String          @id @default(uuid())
+  instructorId   String
+  documentType   KycDocumentType
+  documentUrl    String          // uploaded file path / URL
+  additionalUrl  String?         // second document (e.g. selfie)
+  status         KycStatus       @default(PENDING)
+  adminNotes     String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  // Relations
+  instructor  User  @relation("KycSubmissions", fields: [instructorId], references: [id])
+  reviewedBy  User? @relation("KycReviews", fields: [reviewedById], references: [id])
+
+  @@index([instructorId])
+  @@index([status])
+  @@map("kyc_submissions")
+}
+
+model AbuseReport {
+  id             String           @id @default(uuid())
+  reporterId     String
+  targetType     ReportTargetType
+  targetId       String           // no cross-table FK: targetType decides which table targetId refers to
+  category       ReportCategory
+  severity       ReportSeverity   @default(MEDIUM)
+  description    String?
+  status         ReportStatus     @default(PENDING)
+  resolvedById   String?
+  resolutionNote String?
+  resolvedAt     DateTime
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  // Relations
+  reporter   User  @relation("ReportsFiled", fields: [reporterId], references: [id])
+  resolvedBy User? @relation("ReportsHandled", fields: [resolvedById], references: [id])
+
+  @@index([targetType, targetId])
+  @@index([status])
+  @@index([reporterId])
+  @@map("abuse_reports")
+}
+
+model CourseReview {
+  id        String   @id @default(uuid())
+  courseId  String
+  studentId String
+  rating    Int      // 1-5
+  comment   String?
+  /// Soft delete (#205); excluded from listings and the course rating.
+  deletedAt DateTime?
+  deletedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  course  Course @relation(fields: [courseId], references: [id])
+  student User   @relation(fields: [studentId], references: [id])
+
+  @@unique([courseId, studentId])
+  @@index([courseId])
+  @@index([deletedAt])
+  @@map("course_reviews")
+}
+
+model UserPoints {
+  id               String    @id @default(uuid())
+  userId           String    @unique
+  totalPoints      Int       @default(0)
+  currentStreak    Int       @default(0)
+  longestStreak    Int       @default(0)
+  lastActivityDate DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("user_points")
+}
+
+model PointsAward {
+  id           String             @id @default(uuid())
+  userId       String
+  activityType PointsActivityType
+  points       Int
+  awardedDate  DateTime           // midnight-normalized date the award applies to
+  createdAt    DateTime           @default(now())
+
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, activityType, awardedDate])
+  @@index([userId])
+  @@map("points_awards")
+}
+
+model Badge {
+  id               String               @id @default(uuid())
+  code             String               @unique
+  name             String
+  description      String?
+  iconUrl          String?
+  requirementType  BadgeRequirementType
+  requirementValue Int
+  isActive         Boolean              @default(true)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  studentBadges StudentBadge[]
+
+  @@index([isActive])
+  @@map("badges")
+}
+
+model StudentBadge {
+  id        String   @id @default(uuid())
+  studentId String
+  badgeId   String
+  awardedAt DateTime @default(now())
+
+  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  badge   Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, badgeId])
+  @@index([studentId, awardedAt])
+  @@map("student_badges")
+}
+
+model Question {
+  id        String   @id @default(uuid())
+  lessonId  String
+  authorId  String
+  title     String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  lesson  Lesson   @relation(fields: [lessonId], references: [id])
+  author  User     @relation("QuestionsAsked", fields: [authorId], references: [id])
+  answers Answer[]
+
+  @@index([lessonId])
+  @@map("questions")
+}
+
+model Answer {
+  id           String   @id @default(uuid())
+  questionId   String
+  authorId     String
+  content      String
+  isBestAnswer Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  question Question @relation(fields: [questionId], references: [id])
+  author   User     @relation("AnswersGiven", fields: [authorId], references: [id])
+
+  @@index([questionId])
+  @@map("answers")
+}
+
+model DiscussionComment {
+  id              String               @id @default(uuid())
+  discussionId    String
+  authorId        String
+  content         String
+  hidden          Boolean              @default(false)
+  flaggedCount    Int                  @default(0)
+  reviewStatus    CommentReviewStatus  @default(PENDING)
+  moderationNotes String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  // Relations
+  author User @relation(fields: [authorId], references: [id])
+
+  @@index([discussionId])
+  @@index([authorId])
+  @@map("discussion_comments")
+}
+
+model EnrollmentFraudFlag {
+  id                String          @id @default(uuid())
+  enrollmentId      String?         @unique
+  studentId         String
+  blockedCourseId   String?
+  blockedAmountPaid Decimal?
+  riskScore         Int             // computed 0–100
+  riskLevel         FraudRiskLevel
+  reasons           Json            // string[] of triggered rule names
+  status            FraudFlagStatus @default(OPEN)
+  reviewedById      String?
+  reviewNotes       String?
+  reviewedAt        DateTime
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  // Relations
+  enrollment Enrollment? @relation(fields: [enrollmentId], references: [id])
+  student    User        @relation("StudentFraudFlags", fields: [studentId], references: [id])
+  reviewedBy User?       @relation("FraudReviewedBy", fields: [reviewedById], references: [id])
+
+  @@index([studentId])
+  @@index([status])
+  @@index([riskLevel])
+  @@map("enrollment_fraud_flags")
+}
+
+model Refund {
+  id              String       @id @default(uuid())
+  enrollmentId    String
+  studentId       String
+  reason          String
+  requestedAmount Decimal      // USDC requested by the student
+  approvedAmount  Decimal?     // USDC approved by the admin (may be partial)
+  isPartial       Boolean      @default(false)
+  status          RefundStatus @default(PENDING)
+  adminNote       String?
+  txHash          String?      // on-chain refund transaction, set once processed
+  processedAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Relations
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
+  student    User       @relation(fields: [studentId], references: [id])
+
+  @@index([enrollmentId])
+  @@index([studentId])
+  @@index([status])
+  @@map("refunds")
+}
+
+model Bundle {
+  id                String   @id @default(uuid())
+  instructorAddress String
+  title             String
+  description       String?
+  price             Decimal  // USDC, discounted vs sum of individual course prices
+  thumbnailUrl      String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  instructor  User               @relation("InstructorBundles", fields: [instructorAddress], references: [stellarAddress])
+  courses     BundleCourse[]
+  enrollments BundleEnrollment[]
+
+  @@index([instructorAddress])
+  @@map("bundles")
+}
+
+model BundleCourse {
+  id       String @id @default(uuid())
+  bundleId String
+  courseId String
+
+  // Relations
+  bundle Bundle @relation(fields: [bundleId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@unique([bundleId, courseId])
+  @@map("bundle_courses")
+}
+
+model BundleEnrollment {
+  id         String   @id @default(uuid())
+  bundleId   String
+  studentId  String
+  amountPaid Decimal  // USDC
+  txHash     String?  // on-chain bundle purchase tx
+  enrolledAt DateTime @default(now())
+
+  // Relations
+  bundle  Bundle @relation(fields: [bundleId], references: [id])
+  student User   @relation(fields: [studentId], references: [id])
+
+  @@unique([bundleId, studentId])
+  @@map("bundle_enrollments")
+}
+
+model Invoice {
+  id            String   @id @default(uuid())
+  invoiceNumber Int      @unique @default(autoincrement())
+  enrollmentId  String   @unique
+  studentId     String
+  courseId      String
+  amount        Decimal  // USDC amount invoiced
+  txHash        String?
+  emailSent     Boolean  @default(false)
+  issuedAt      DateTime @default(now())
+
+  // Relations
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
+  student    User       @relation(fields: [studentId], references: [id])
+  course     Course     @relation(fields: [courseId], references: [id])
+
+  @@map("invoices")
+}
+
+// ============================================================
+// REFERRALS
+// ============================================================
+
+model ReferralCode {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  code             String   @unique
+  isActive         Boolean  @default(true)
+  totalSignups     Int      @default(0)
+  totalConversions Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  user      User       @relation(fields: [userId], references: [id])
+  referrals Referral[]
+
+  @@map("referral_codes")
+}
+
+model Referral {
+  id             String         @id @default(uuid())
+  referralCodeId String
+  referrerId     String
+  referredUserId String         @unique
+  status         ReferralStatus @default(SIGNED_UP)
+  signedUpAt     DateTime       @default(now())
+  convertedAt    DateTime?
+  enrollmentId   String?        @unique
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  // Relations
+  referralCode ReferralCode     @relation(fields: [referralCodeId], references: [id])
+  referrer     User             @relation("ReferralsMade", fields: [referrerId], references: [id])
+  referredUser User             @relation("ReferredBy", fields: [referredUserId], references: [id])
+  rewards      ReferralReward[]
+
+  @@index([referrerId])
+  @@index([status])
+  @@map("referrals")
+}
+
+model ReferralReward {
+  id            String               @id @default(uuid())
+  videoId       String               @unique
+  /// "ffmpeg" (local worker) or "external" (TRANSCODE_SERVICE_URL)
+  provider      String
+  status        VideoTranscodeStatus @default(QUEUED)
+  progress      Int                  @default(0)
+  sourcePath    String
+  queueJobId    String?
+  externalJobId String?              @unique
+  /// { "<preset>": { url, originUrl, cdnUrl, ... } }
+  variants      Json?
+  failureReason String?
+  complete
   id            String               @id @default(uuid())
   videoId       String               @unique
   /// "ffmpeg" (local worker) or "external" (TRANSCODE_SERVICE_URL)
@@ -674,4 +1062,39 @@ model ScheduledTaskState {
   updatedAt DateTime  @updatedAt
 
   @@map("scheduled_task_states")
+}
+
+enum UploadedFileStatus {
+  PENDING      // stored in quarantine, waiting for the file-processing queue
+  PROCESSING
+  READY        // scanned clean and published to its final location
+  QUARANTINED  // malware found; file deleted
+  FAILED       // processing failed after all retries
+}
+
+/// An upload handled by the file-processing queue (#207).
+model UploadedFile {
+  id            String             @id @default(uuid())
+  ownerId       String
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  subfolder     String
+  /// Where the file sits while it waits for processing (not publicly served).
+  pendingPath   String
+  /// Public path once READY, e.g. /uploads/resources/<id>.pdf
+  originUrl     String?
+  status        UploadedFileStatus @default(PENDING)
+  sha256        String?
+  width         Int?
+  height        Int?
+  failureReason String?
+  queueJobId    String?
+  processedAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([ownerId])
+  @@index([status])
+  @@map("uploaded_files")
 }

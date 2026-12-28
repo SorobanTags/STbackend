@@ -14,6 +14,7 @@ import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { KycStatus, UserRole } from '@prisma/client';
 import { QueryKycDto } from './dto/query-kyc.dto';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('kyc')
 @ApiBearerAuth()
@@ -68,8 +69,8 @@ export class KycController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.INSTRUCTOR)
   @ApiOperation({ summary: 'Get your own KYC submission history and current status' })
-  findMy(@CurrentUser('id') instructorId: string) {
-    return this.kycService.findMySubmissions(instructorId);
+  findMy(@CurrentUser('id') instructorId: string, @Query() pagination: PaginationQueryDto) {
+    return this.kycService.findMySubmissions(instructorId, pagination);
   }
 
   @Get('my/status')

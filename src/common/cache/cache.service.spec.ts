@@ -176,5 +176,41 @@ describe('CacheService', () => {
       expect(warnMessage).toContain('0');
     });
   });
+
+  describe('feature flag evaluation cache', () => {
+    it('serves repeated flag evaluations from cache (cache hit)', async () => {
+      mockRedis.get.mockResolvedValue(JSON.stringify(true));
+
+      await expect(service.get('cache:feature-flags:flag-1')).resolves.toBe(true);
+      await expect(service.get('cache:feature-flags:flag-1')).resolves.toBe(true);
+
+      expect(mockRedis.get).toHaveBeenCalledTimes(2);
+      expect(service.getStats()).toMatchObject({ hits: 2, misses: 0 });
+    });
+
+    it('expires cached flag evaluations after the short TTL', async () => {
+      mockRedis.get.mockResolvedValueOnce(JSON.stringify(true));
+      mockRedis.get.mockResolvedValueOnce(null);
+
+      await expect(service.get('cache:feature-flags:flag-1')).resolves.toBe(true);
+      await expect(service.get('cache:feature-flags:flag-1')).resolves.toBeNull();
+
+      expect(service.getStats()).toMatchObject({ hits: 1, misses: 1 });
+    });
+
+    it('invalidates cached flag evaluations when a flag changes', async () => {
+      mockRedis.scan.mockResolvedValueOnce(['0', ['cache:feature-flags:flag-1']]);
+
+      await service.invalidateNamespace('feature-flags');
+
+      expect(mockRedis.scan).toHaveBeenCalledWith(
+        '0',
+        'MATCH',
+        'cache:feature-flags*',
+        'COUNT',
+        100,
+      );
+      expect(mockRedis.del).toHaveBeenCalledWith('cache:feature-flags:flag-1');
+    });
   });
 });

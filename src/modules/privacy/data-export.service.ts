@@ -18,6 +18,8 @@ import {
 import { createHash } from 'crypto';
 import { Prisma, DataExportJobStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { paginate } from '../../common/dto/paginated';
 
 /** A completed export is downloadable for 7 days before it is destroyed. */
 const EXPORT_RETENTION_DAYS = 7;
@@ -221,8 +223,8 @@ export class DataExportService {
   /**
    * List every export request made by the authenticated user, newest first.
    */
-  async listMyExports(userId: string) {
-    return this.prisma.dataExportJob.findMany({
+  async listMyExports(userId: string, pagination: PaginationQueryDto = {}) {
+    return paginate(this.prisma.dataExportJob, {
       where: { userId },
       orderBy: { requestedAt: 'desc' },
       select: {
@@ -235,7 +237,7 @@ export class DataExportService {
         downloadCount: true,
         fileSizeBytes: true,
       },
-    });
+    }, pagination);
   }
 
   // ----------------------------------------------------------

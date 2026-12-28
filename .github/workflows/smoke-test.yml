@@ -28,13 +28,13 @@ jobs:
           fi
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
-      - name: Hit /health endpoint
+      - name: Hit /api/v1/health endpoint
         run: |
-          CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "${{ steps.vars.outputs.base_url }}/health")
-          echo "GET /health -> $CODE"
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "${{ steps.vars.outputs.base_url }}/api/v1/health")
+          echo "GET /api/v1/health -> $CODE"
           case "$CODE" in
-            2*) echo "::notice::/health returned $CODE (2xx)" ;;
-            *)  echo "::error::/health returned $CODE (expected 2xx)"; exit 1 ;;
+            2*) echo "::notice::/api/v1/health returned $CODE (2xx)" ;;
+            *)  echo "::error::/api/v1/health returned $CODE (expected 2xx)"; exit 1 ;;
           esac
 
       - name: Hit /api/v1/courses endpoint

@@ -9,3 +9,5 @@ npm-debug.log*
 coverage
 .vscode
 .idea
+
+deploy/secrets

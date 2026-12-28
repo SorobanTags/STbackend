@@ -1,4 +1,7 @@
-FROM node:20-alpine AS builder
+FROM node:20-alpine AS development
+
+# Prisma's query engine needs OpenSSL.
+RUN apk add --no-cache openssl
 
 WORKDIR /app
 
@@ -10,9 +13,16 @@ RUN npm ci
 COPY . .
 
 RUN npx prisma generate
+
+CMD ["npm", "run", "start:dev"]
+
+FROM development AS builder
+
 RUN npm run build
 
 FROM node:20-alpine
+
+RUN apk add --no-cache openssl
 
 WORKDIR /app
 

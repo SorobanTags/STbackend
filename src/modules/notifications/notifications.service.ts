@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
 
 @Injectable()
@@ -27,17 +27,43 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Create an in-app notification and fan it out to email and push.
+   *
+   * Pass `dedupeKey` when the trigger can fire more than once (e.g. replayed
+   * chain events). A repeat for the same user returns the stored notification
+   * without sending email or push again.
+   */
   async notifyUser(
     userId: string,
     type: NotificationType,
     title: string,
     message: string,
     data?: Record<string, any>,
+    dedupeKey?: string,
   ) {
     try {
-      const notification = await this.prisma.notification.create({
-        data: { userId, type, title, message, data: data ?? {} },
-      });
+      let notification;
+      try {
+        notification = await this.prisma.notification.create({
+          data: {
+            userId, type, title, message, data: data ?? {},
+            ...(dedupeKey ? { dedupeKey } : {}),
+          },
+        });
+      } catch (error) {
+        if (
+          dedupeKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          this.logger.debug(`Duplicate notification skipped: ${dedupeKey} for user ${userId}`);
+          return await this.prisma.notification.findUnique({
+            where: { userId_dedupeKey: { userId, dedupeKey } },
+          });
+        }
+        throw error;
+      }
 
       const preferences = await this.getPreferences(userId);
       const channelState = preferences[type] ?? { email: true, push: true, inApp: true };
@@ -67,6 +93,33 @@ export class NotificationsService {
       return { ...notification, emailJobId };
     } catch (error) {
       this.logger.error(`Failed to notify user ${userId}`, error.message);
+    }
+  }
+
+  /**
+   * Notify all admin users. Used for operational alerts such as exhausted
+   * payout retries. Failures are logged and swallowed so callers are never
+   * blocked by notification delivery problems.
+   */
+  async notifyAdmins(
+    type: NotificationType,
+    title: string,
+    message: string,
+    data?: Record<string, any>,
+  ) {
+    try {
+      const admins = await this.prisma.user.findMany({
+        where: { role: 'ADMIN' },
+        select: { id: true },
+      });
+
+      await Promise.all(
+        admins.map((admin) =>
+          this.notifyUser(admin.id, type, title, message, data),
+        ),
+      );
+    } catch (error) {
+      this.logger.error('Failed to notify admins', error.message);
     }
   }
 
@@ -267,236 +320,6 @@ export class NotificationsService {
         continue;
       }
 
-      const html = this.renderDigestTemplate(entry.user.name ?? entry.user.email ?? 'there', unreadNotifications);
-      const recipient = entry.user.email;
-      if (!recipient) {
-        this.logger.warn(`Skipping digest for ${entry.userId}: no email address`);
-        continue;
-      }
+      const html = this.renderDigestTemplate(entry.user.name ?? entry
 
-      try {
-        await this.transporter.sendMail({
-          from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
-          to: recipient,
-          subject: 'Your daily SorobanLard digest',
-          text: `You have ${unreadNotifications.length} unread updates.`,
-          html,
-        });
-        await this.prisma.notificationDigestPreference.update({
-          where: { id: entry.id },
-          data: { lastDigestAt: new Date() },
-        });
-        this.logger.log(`Digest email sent to ${recipient}`);
-      } catch (error) {
-        this.logger.error(`Digest email failed for ${recipient}`, error.message);
-      }
-    }
-  }
-
-  /** Emails a generated invoice PDF to the student. */
-  async sendInvoiceEmail(
-    to: string,
-    invoiceNumber: number,
-    courseTitle: string,
-    pdfBuffer: Buffer,
-  ): Promise<boolean> {
-    const platformName = this.config.get('PLATFORM_NAME', 'SorobanLard');
-    try {
-      await this.transporter.sendMail({
-        from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
-        to,
-        subject: `🧾 ${platformName} — Invoice #${invoiceNumber}`,
-        text: `Thank you for your purchase of "${courseTitle}". Your invoice #${invoiceNumber} is attached.`,
-        html: `
-          <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;">
-            <h2 style="color:#059669;">${platformName}</h2>
-            <p style="color:#444;line-height:1.6;">
-              Thank you for your purchase of "${courseTitle}". Your invoice #${invoiceNumber} is attached.
-            </p>
-          </div>
-        `,
-        attachments: [
-          {
-            filename: `invoice-${invoiceNumber}.pdf`,
-            content: pdfBuffer,
-            contentType: 'application/pdf',
-          },
-        ],
-      });
-      return true;
-    } catch (error) {
-      this.logger.error(`Invoice email failed to ${to}`, error.message);
-      return false;
-    }
-  }
-
-  private async sendPushNotification(
-    userId: string,
-    type: NotificationType,
-    title: string,
-    message: string,
-    data?: Record<string, any>,
-  ) {
-    const payload = this.buildPushPayload(type, title, message, data);
-    const tokens = await this.listActiveTokens(userId);
-
-    if (!tokens.length) {
-      this.logger.debug(`No active push tokens for user ${userId}`);
-      return;
-    }
-
-    const serverKey = this.config.get<string>('FIREBASE_SERVER_KEY');
-    if (!serverKey) {
-      this.logger.warn(`Push delivery skipped for ${userId}: FIREBASE_SERVER_KEY is not configured`);
-      return;
-    }
-
-    const fcmUrl = this.config.get<string>('FIREBASE_FCM_URL', 'https://fcm.googleapis.com/fcm/send');
-
-    for (const tokenEntry of tokens) {
-      try {
-        const response = await fetch(fcmUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `key=${serverKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            to: tokenEntry.token,
-            notification: payload.notification,
-            data: payload.data,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`FCM returned ${response.status}`);
-        }
-
-        this.logger.log(`Push delivered for ${userId} via ${tokenEntry.platform ?? 'mobile'}`);
-      } catch (error) {
-        this.logger.error(`Push delivery failed for ${userId}`, error.message);
-      }
-    }
-  }
-
-  private buildPushPayload(type: NotificationType, title: string, message: string, data?: Record<string, any>) {
-    const baseData = {
-      type,
-      ...(data ?? {}),
-    };
-
-    return {
-      notification: {
-        title,
-        body: message,
-      },
-      data: {
-        ...baseData,
-        click_action: 'FLUTTER_NOTIFICATION_CLICK',
-      },
-    };
-  }
-
-  private assertValidToken(token: string) {
-    if (!token || !/^[A-Za-z0-9:_-]{10,}$/.test(token.trim())) {
-      throw new BadRequestException('Device token must be a non-empty Firebase-like token');
-    }
-  }
-
-  private assertValidNotificationType(type: NotificationType) {
-    if (!Object.values(NotificationType).includes(type as NotificationType)) {
-      throw new BadRequestException('Invalid notification type identifier');
-    }
-  }
-
-  private async ensurePreferenceDefaults(userId: string) {
-    const availableTypes = Object.values(NotificationType);
-    const existing = await this.prisma.notificationPreference.findMany({
-      where: { userId },
-      select: { type: true },
-    });
-    const existingTypes = new Set(existing.map((item) => item.type));
-
-    for (const type of availableTypes) {
-      if (!existingTypes.has(type as NotificationType)) {
-        await this.prisma.notificationPreference.create({
-          data: {
-            userId,
-            type: type as NotificationType,
-            email: true,
-            push: true,
-            inApp: true,
-          },
-        });
-      }
-    }
-
-    const digestPreference = await this.prisma.notificationDigestPreference.findUnique({
-      where: { userId },
-    });
-    if (!digestPreference) {
-      await this.prisma.notificationDigestPreference.create({
-        data: { userId, emailEnabled: true },
-      });
-    }
-  }
-
-  private renderDigestTemplate(userName: string, notifications: Array<{ title: string; message: string }>) {
-    const items = notifications
-      .map((item) => `<li style="margin-bottom:8px;"><strong>${item.title}</strong><div>${item.message}</div></li>`)
-      .join('');
-
-    return `
-      <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;">
-        <h2 style="color:#059669;">Hi ${userName}</h2>
-        <p>You have ${notifications.length} unread updates waiting for you.</p>
-        <ul>${items}</ul>
-      </div>
-    `;
-  }
-
-  private async sendEmail(
-    to: string,
-    subject: string,
-    text: string,
-    type: NotificationType,
-  ) {
-    const platformName = this.config.get('PLATFORM_NAME', 'SorobanLard');
-    const emoji: Partial<Record<NotificationType, string>> = {
-      COURSE_APPROVED: '✅',
-      COURSE_REJECTED: '📝',
-      ENROLLMENT_CONFIRMED: '🎓',
-      COURSE_COMPLETED: '🏆',
-      CERTIFICATE_ISSUED: '🎓',
-      CERTIFICATE_REVOKED: '❌',
-      ASSIGNMENT_APPROVED: '✅',
-      ASSIGNMENT_REJECTED: '🔄',
-      ASSIGNMENT_SUBMITTED: '📋',
-      PAYMENT_RECEIVED: '💰',
-      NEW_ENROLLMENT: '👋',
-      DISPUTE_FILED: '⚠️',
-      DISPUTE_RESOLVED: '✅',
-      KYC_APPROVED: '🪪',
-      KYC_REJECTED: '❌',
-      PAYOUT_PROCESSED: '💸',
-      PAYOUT_SCHEDULED: '📅',
-    };
-
-    await this.transporter.sendMail({
-        from: this.config.get('EMAIL_FROM', 'noreply@sorobanlard.com'),
-        to,
-        subject: `${emoji[type] ?? '📬'} ${platformName} — ${subject}`,
-        text,
-        html: `
-          <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;">
-            <h2 style="color:#059669;">${platformName}</h2>
-            <p style="color:#444;line-height:1.6;">${text}</p>
-            <hr style="border:none;border-top:1px solid #eee;margin:24px 0;" />
-            <small style="color:#999;">
-              You're receiving this because you have an account on ${platformName}.
-            </small>
-          </div>
-        `,
-    });
-  }
-}
+/* … truncated 7453 chars — edit only what you need near the top … */

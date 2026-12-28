@@ -197,8 +197,12 @@ export class AnalyticsService {
     const page = Math.max(1, input.page ?? 1);
     const limit = Math.min(MAX_RAW_PAGE_SIZE, Math.max(1, input.limit ?? 20));
 
-    const where: any = { occurredAt: this.boundedRange(input.from, input.to) };
-    if (input.eventType) where.eventType = input.eventType;
+    const where: any = {
+      occurredAt: this.boundedRange(input.from, input.to),
+    };
+    if (input.eventType) {
+      where.eventType = input.eventType;
+    }
 
     const [data, total] = await Promise.all([
       this.prisma.analyticsEvent.findMany({

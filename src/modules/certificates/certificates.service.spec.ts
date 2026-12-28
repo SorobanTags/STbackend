@@ -21,8 +21,11 @@ const mockPrisma = {
     update:     jest.fn(),
     updateMany: jest.fn(),
     findMany:   jest.fn(),
+    delete:     jest.fn(),
   },
   user: { findUnique: jest.fn() },
+  $queryRaw: jest.fn(),
+  $transaction: jest.fn(),
 };
 
 const mockStellar = {
@@ -74,9 +77,44 @@ describe('CertificatesService', () => {
 
     service = module.get<CertificatesService>(CertificatesService);
     jest.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation((fn: any) => fn(mockPrisma));
+    mockPrisma.$queryRaw.mockResolvedValue([{ status: 'COMPLETED' }]);
   });
 
   describe('issue()', () => {
+    it('locks the enrollment before checking for a certificate (issue #214)', async () => {
+      mockPrisma.enrollment.findUnique.mockResolvedValue(MOCK_ENROLLMENT);
+      mockPrisma.certificate.findFirst.mockResolvedValue(null);
+      mockPrisma.certificate.create.mockResolvedValue({ id: 'CERT-1' });
+
+      await service.issue('admin-1', 'student-1', 'COURSE-TAILORING-001');
+
+      expect(mockPrisma.$queryRaw.mock.calls[0][0].join('?')).toContain('FOR UPDATE');
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0])
+        .toBeLessThan(mockPrisma.certificate.findFirst.mock.invocationCallOrder[0]);
+    });
+
+    it('rejects if the enrollment stopped being COMPLETED before the lock', async () => {
+      mockPrisma.enrollment.findUnique.mockResolvedValue(MOCK_ENROLLMENT);
+      mockPrisma.$queryRaw.mockResolvedValue([{ status: 'REFUNDED' }]);
+
+      await expect(service.issue('admin-1', 'student-1', 'COURSE-TAILORING-001'))
+        .rejects.toThrow(ForbiddenException);
+      expect(mockPrisma.certificate.create).not.toHaveBeenCalled();
+    });
+
+    it('removes the certificate when the PDF job cannot be queued, so it can be retried', async () => {
+      mockPrisma.enrollment.findUnique.mockResolvedValue(MOCK_ENROLLMENT);
+      mockPrisma.certificate.findFirst.mockResolvedValue(null);
+      mockPrisma.certificate.create.mockResolvedValue({ id: 'CERT-1' });
+      mockPdfQueue.add.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(service.issue('admin-1', 'student-1', 'COURSE-TAILORING-001'))
+        .rejects.toThrow('redis down');
+      expect(mockPrisma.certificate.delete).toHaveBeenCalledTimes(1);
+      expect(mockNotifications.notifyUser).not.toHaveBeenCalled();
+    });
+
     it('issues a certificate for a completed enrollment', async () => {
       mockPrisma.enrollment.findUnique.mockResolvedValue(MOCK_ENROLLMENT);
       mockPrisma.certificate.findFirst.mockResolvedValue(null);

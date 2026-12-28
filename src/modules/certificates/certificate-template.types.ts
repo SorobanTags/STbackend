@@ -60,3 +60,29 @@ export const REQUIRED_LAYOUT_FIELDS = ['orientation', 'titleText', 'bodyText'] a
 export const REQUIRED_SIGNATURE_FIELDS = ['name', 'label'] as const;
 export const VALID_ORIENTATIONS: CertificateOrientation[] = ['PORTRAIT', 'LANDSCAPE'];
 export const HEX_COLOR_PATTERN = /^#([0-9A-Fa-f]{6})$/;
+
+/**
+ * Placeholders a template's text may use, filled in when a certificate is
+ * rendered. Anything else in `{{ }}` is rejected (#210) instead of silently
+ * rendering as an empty string on every issued certificate.
+ */
+export const CERTIFICATE_PLACEHOLDERS = {
+  studentName: "The student's full name",
+  courseTitle: 'Title of the completed course',
+  certificateId: 'Certificate ID',
+  issueDate: 'Date the certificate was issued',
+  category: "Course category (the template's category)",
+  organizationName: 'branding.organizationName',
+} as const;
+
+export type CertificatePlaceholder = keyof typeof CERTIFICATE_PLACEHOLDERS;
+
+/** Template text fields that are interpolated, as `section.field`. */
+export const INTERPOLATED_FIELDS = [
+  'layout.titleText',
+  'layout.subtitleText',
+  'layout.bodyText',
+  'branding.footerText',
+] as const;
+
+export const PLACEHOLDER_PATTERN = /{{\s*(\w+)\s*}}/g;

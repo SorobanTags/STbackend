@@ -109,6 +109,18 @@ export class LessonsController {
     return this.dripScheduleService.configureCourseDrip(courseId, instructorId, dto);
   }
 
+  @Get('courses/:courseId/progression')
+  @ApiOperation({
+    summary: "The caller's module-by-module progression through a course",
+    description: 'With progressive enrollment on, a module opens once every lesson in the earlier modules is completed.',
+  })
+  getProgression(
+    @Param('courseId') courseId: string,
+    @CurrentUser('id') studentId: string,
+  ) {
+    return this.dripScheduleService.getStudentProgression(studentId, courseId);
+  }
+
   @Get('courses/:courseId/drip-schedule')
   @ApiOperation({ summary: 'Get student drip schedule and next unlock date for a course' })
   getStudentDripSchedule(

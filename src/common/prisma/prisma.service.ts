@@ -1,6 +1,7 @@
 // prisma.service.ts
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { QueryEvent, QueryLogger, queryLoggerOptionsFromEnv } from './query-logger';
 
 /**
  * Prisma's PostgreSQL connection pool is configured through the datasource URL.
@@ -35,10 +36,25 @@ export function configuredDatabaseUrl(raw = process.env.DATABASE_URL): string | 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  /** Query timing, logging and stats (#245); see query-logger.ts. */
+  readonly queryLogger: QueryLogger;
 
   constructor() {
     const url = configuredDatabaseUrl();
-    super(url ? { datasources: { db: { url } } } : {});
+    super({
+      ...(url ? { datasources: { db: { url } } } : {}),
+      log: [
+        { emit: 'event', level: 'query' },
+        { emit: 'event', level: 'warn' },
+        { emit: 'event', level: 'error' },
+      ],
+    });
+    const sqlLogger = new Logger('SQL');
+    this.queryLogger = new QueryLogger(queryLoggerOptionsFromEnv(), sqlLogger);
+    const on = (this as unknown as { $on: (event: string, cb: (e: any) => void) => void }).$on.bind(this);
+    on('query', (e: QueryEvent) => this.queryLogger.record(e));
+    on('warn', (e: { message: string }) => sqlLogger.warn(e.message));
+    on('error', (e: { message: string }) => sqlLogger.error(e.message));
   }
 
   async onModuleInit() {

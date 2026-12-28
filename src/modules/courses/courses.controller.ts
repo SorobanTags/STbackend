@@ -3,7 +3,8 @@ import {
   Query, UseGuards, UseInterceptors, HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { CoursesService } from './courses.service';
+import { CoursesService, CourseActor } from './courses.service';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { QueryCoursesDto } from './dto/query-courses.dto';
@@ -11,6 +12,7 @@ import { SetPrerequisitesDto } from './dto/set-prerequisites.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PublicRateLimit } from '../../common/decorators/public-rate-limit.decorator';
 import { CourseStatus, UserRole } from '@prisma/client';
 import { Cacheable } from '../../common/cache/cache.decorator';
 import { HttpCacheInterceptor } from '../../common/cache/cache.interceptor';
@@ -25,6 +27,7 @@ export class CoursesController {
   // ----------------------------------------------------------
 
   @Get()
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:list', 60)
   @ApiOperation({ summary: 'Browse active courses with pagination and filters' })
@@ -36,12 +39,14 @@ export class CoursesController {
   }
 
   @Get('categories')
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:categories', 300)
   @ApiOperation({ summary: 'List all course categories with counts' })
   getCategories() { return this.coursesService.getCategories(); }
 
   @Get(':id')
+  @PublicRateLimit()
   @UseInterceptors(HttpCacheInterceptor)
   @Cacheable('courses:detail', 120)
   @ApiOperation({ summary: 'Get full course detail including modules and lessons' })
@@ -67,9 +72,10 @@ export class CoursesController {
   create(
     @CurrentUser('id') userId: string,
     @CurrentUser('stellarAddress') address: string,
+    @CurrentUser('role') role: UserRole,
     @Body() dto: CreateCourseDto,
   ) {
-    return this.coursesService.create(userId, address, dto);
+    return this.coursesService.create(userId, address, dto, role);
   }
 
   @Patch(':id')
@@ -79,10 +85,23 @@ export class CoursesController {
   @ApiOperation({ summary: 'Update course details (instructor)' })
   update(
     @Param('id') id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: CourseActor,
     @Body() dto: UpdateCourseDto,
   ) {
-    return this.coursesService.update(id, userId, dto);
+    return this.coursesService.update(id, user, dto);
+  }
+
+  @Delete(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.INSTRUCTOR, UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Soft-delete a course (restorable by an admin)',
+    description:
+      'Instructors: own DRAFT, PENDING or ARCHIVED courses with no active enrollments. Admins: any course.',
+  })
+  remove(@Param('id') id: string, @CurrentUser() user: CourseActor) {
+    return this.coursesService.remove(id, user);
   }
 
   @Post(':id/submit')
@@ -113,6 +132,25 @@ export class CoursesController {
       ...query,
       status: CourseStatus.PENDING,
     });
+  }
+
+  @Get('admin/deleted')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List soft-deleted courses (admin)' })
+  findDeleted(@Query() pagination: PaginationQueryDto) {
+    return this.coursesService.findDeleted(pagination);
+  }
+
+  @Post(':id/restore')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Restore a soft-deleted course (admin)' })
+  restore(@Param('id') id: string, @CurrentUser('id') adminId: string) {
+    return this.coursesService.restore(id, adminId);
   }
 
   @Post(':id/approve')

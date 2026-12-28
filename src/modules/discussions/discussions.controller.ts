@@ -7,8 +7,7 @@ import {
   Param,
   UseGuards,
   HttpCode,
-  HttpStatus,
-} from '@nestjs/common';
+  HttpStatus, Query} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { CommentModerationService } from './comment-moderation.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -17,6 +16,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard, Roles } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @ApiTags('discussions')
 @Controller('discussions')
@@ -37,8 +37,11 @@ export class DiscussionsController {
 
   @Get('comments/discussion/:discussionId')
   @ApiOperation({ summary: 'List visible comments for a discussion thread' })
-  findCommentsForDiscussion(@Param('discussionId') discussionId: string) {
-    return this.commentModerationService.findCommentsForDiscussion(discussionId);
+  findCommentsForDiscussion(
+    @Param('discussionId') discussionId: string,
+    @Query() pagination: PaginationQueryDto,
+  ) {
+    return this.commentModerationService.findCommentsForDiscussion(discussionId, pagination);
   }
 
   @Get('comments/:id')
@@ -52,8 +55,8 @@ export class DiscussionsController {
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List flagged discussion comments awaiting moderation' })
-  findFlaggedComments() {
-    return this.commentModerationService.findFlaggedComments();
+  findFlaggedComments(@Query() pagination: PaginationQueryDto) {
+    return this.commentModerationService.findFlaggedComments(pagination);
   }
 
   @Get('moderation/summary')

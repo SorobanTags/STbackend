@@ -1,0 +1,30 @@
+groups:
+  - name: slbackend
+    rules:
+      # One colour is normally stopped, so alert only when neither is up.
+      - alert: BackendDown
+        expr: sum(up{job="slbackend"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: No backend instance is reachable
+      - alert: HighErrorRate
+        expr: >-
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+          / sum(rate(http_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: More than 5% of requests return 5xx
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: p95 request latency is above 1s
+      - alert: EventLoopLag
+        expr: nodejs_eventloop_delay_p99_seconds > 0.25
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Event loop p99 delay above 250ms on {{ $labels.instance }}

@@ -22,6 +22,8 @@ const PRISMA_ERROR_MESSAGE: Record<string, string> = {
   P2003: 'The request references a related record that does not exist',
 };
 
+const QUOTA_EXCEEDED_CODE = 'UPLOAD_QUOTA_EXCEEDED';
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -64,7 +66,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const body = exception.getResponse();
-      return { status, body: typeof body === 'string' ? { message: body } : body };
+      const normalized = typeof body === 'string' ? { message: body } : body;
+      return { status, body: this.normalizeQuotaError(status, normalized) };
     }
 
     this.logger.error(
@@ -74,6 +77,28 @@ export class HttpExceptionFilter implements ExceptionFilter {
     return {
       status: HttpStatus.INTERNAL_SERVER_ERROR,
       body: { message: 'Internal server error' },
+    };
+  }
+
+  private normalizeQuotaError(status: number, body: object): object {
+    if (status !== HttpStatus.PAYLOAD_TOO_LARGE && status !== HttpStatus.FORBIDDEN) {
+      return body;
+    }
+
+    const payload = body as { code?: string; message?: unknown };
+    if (payload.code !== QUOTA_EXCEEDED_CODE) {
+      return body;
+    }
+
+    const message =
+      typeof payload.message === 'string' && payload.message.length > 0
+        ? payload.message
+        : 'Upload storage quota exceeded. Delete existing uploads or contact an administrator to increase your quota.';
+
+    return {
+      ...payload,
+      code: QUOTA_EXCEEDED_CODE,
+      message,
     };
   }
 }

@@ -1,9 +1,10 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
+// cache.service.ts — issue #92: Redis-backed API response caching
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
-import { Cache } from 'cache-manager';
 import { REDIS_CLIENT } from './cache.constants';
 
+const DEFAULT_TTL_SECONDS = 60;
 const DEFAULT_INVALIDATE_MAX_KEYS = 10_000;
 const SCAN_BATCH_SIZE = 100;
 
@@ -11,12 +12,8 @@ export interface CacheStats {
   hits: number;
   misses: number;
   hitRate: number;
-  /**
-   * Scope of the reported numbers. `instance` means the counters are
-   * process-local and reset on restart; `cluster` means they are shared
-   * across replicas via Redis.
-   */
-  scope: 'instance' | 'cluster';
+  /** Counters are process-local and reset on restart. */
+  scope: 'instance';
 }
 
 export interface InvalidateNamespaceOptions {
@@ -24,62 +21,112 @@ export interface InvalidateNamespaceOptions {
 }
 
 @Injectable()
-export class CacheService {
+export class CacheService implements OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
+  private readonly redis: Redis;
+  private readonly defaultTtlSeconds: number;
+
   private hits = 0;
   private misses = 0;
+  private readonly redis: Redis;
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+  constructor(
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly configService: ConfigService,
+  ) {
+    const redisUrl = this.configService.get<string>('REDIS_URL');
+    this.redis = redisUrl
+      ? new Redis(redisUrl, { lazyConnect: true })
+      : new Redis({
+          host: this.configService.get<string>('REDIS_HOST', 'localhost'),
+          port: this.configService.get<number>('REDIS_PORT', 6379),
+          password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
+          lazyConnect: true,
+        });
+  }
 
+  async ping(): Promise<number> {
+    const startedAt = Date.now();
+    await this.redis.ping();
+    return Date.now() - startedAt;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.redis.quit();
+  }
+
+  /**
+   * Retrieves a value from the cache by key.
+   * Returns null if the key doesn't exist.
+   * Tracks hit/miss statistics for cache metrics.
+   */
   async get<T>(key: string): Promise<T | null> {
     try {
-      const value = await this.redis.get(key);
-      if (value === null || value === undefined) {
+      const raw = await this.redis.get(key);
+      if (raw === null) {
         this.misses += 1;
         return null;
       }
       this.hits += 1;
-      return JSON.parse(value) as T;
-    } catch (error) {
-      this.logger.error(`Failed to get cache key ${key}`, error as Error);
-      throw error;
-    }
-  }
-}
-
-@Injectable()
-export class CacheService {
-  private readonly logger = new Logger(CacheService.name);
-  private hits = 0;
-  private misses = 0;
-
-  constructor(
-    private readonly cache: Cache,
-    private readonly configService: ConfigService,
-  ) {}
-
-  async get<T>(key: string): Promise<T | undefined> {
-    try {
-      const value = await this.cache.get<T>(key);
-      if (value === null || value === undefined) {
-        this.misses += 1;
-        return undefined;
-      }
-      this.hits += 1;
-      return value;
-    } catch (error) {
+      return JSON.parse(raw) as T;
+    } catch (err) {
+      this.logger.warn(`Cache read failed for "${key}": ${(err as Error).message}`);
       this.misses += 1;
-      this.logger.warn(`Cache read failed for key ${key}: ${(error as Error).message}`);
-      return undefined;
+      return null;
     }
   }
 
-  async set(key: string, value: unknown, ttlMs?: number): Promise<void> {
+  /**
+   * Stores a value in the cache with an optional TTL.
+   * TTL should be provided in seconds.
+   */
+  async set(key: string, value: unknown, ttlSeconds: number = this.defaultTtlSeconds): Promise<void> {
     try {
-      await this.cache.set(key, value, ttlMs);
-    } catch (error) {
-      this.logger.warn(`Cache write failed for key ${key}: ${(error as Error).message}`);
+      const serialized = JSON.stringify(value);
+      if (ttlSeconds && ttlSeconds > 0) {
+        await this.redis.setex(key, ttlSeconds, serialized);
+      } else {
+        await this.redis.set(key, serialized);
+      }
+    } catch (err) {
+      this.logger.warn(`Cache write failed for "${key}": ${(err as Error).message}`);
     }
+  }
+
+  async del(key: string): Promise<void> {
+    try {
+      await this.redis.del(key);
+    } catch (err) {
+      this.logger.warn(`Cache delete failed for "${key}": ${(err as Error).message}`);
+    }
+  }
+
+  /** Remaining lifetime of a key in seconds; negative when missing or without expiry. */
+  async ttl(key: string): Promise<number> {
+    try {
+      return await this.redis.ttl(key);
+    } catch (err) {
+      this.logger.warn(`Cache TTL read failed for "${key}": ${(err as Error).message}`);
+      return -1;
+    }
+  }
+
+  /**
+   * Builds a cache key from a namespace and optional params.
+   * Used by HttpCacheInterceptor to generate unique keys based on route params,
+   * query params, and user identity.
+   * 
+   * Example: buildKey('courses:list', { page: 1, _uid: 'user-123' })
+   *   => 'courses:list:page=1:_uid=user-123'
+   */
+  buildKey(namespace: string, params?: Record<string, any>): string {
+    if (!params || Object.keys(params).length === 0) {
+      return namespace;
+    }
+    // Sort keys for deterministic key generation
+    const sortedKeys = Object.keys(params).sort();
+    const parts = sortedKeys.map((k) => `${k}=${encodeURIComponent(String(params[k]))}`);
+    return `${namespace}:${parts.join(':')}`;
   }
 
   /**
@@ -90,11 +137,7 @@ export class CacheService {
    */
   async increment(key: string, ttlSeconds: number): Promise<{ count: number; ttlSeconds: number }> {
     try {
-      const results = await this.redis
-        .multi()
-        .incr(key)
-        .ttl(key)
-        .exec();
+      const results = await this.redis.multi().incr(key).ttl(key).exec();
       const count = Number(results?.[0]?.[1] ?? 0);
       let ttl = Number(results?.[1]?.[1] ?? -1);
       if (ttl < 0) {
@@ -108,9 +151,12 @@ export class CacheService {
     }
   }
 
+  /**
+   * Deletes a key from the cache.
+   */
   async del(key: string): Promise<void> {
     try {
-      await this.cache.del(key);
+      await this.redis.del(key);
     } catch (error) {
       this.logger.warn(`Cache delete failed for key ${key}: ${(error as Error).message}`);
     }
@@ -130,11 +176,9 @@ export class CacheService {
   }
 
   /**
-   * Returns cache hit/miss statistics.
-   *
-   * The counters are kept in-process and are therefore scoped to this
-   * instance (`scope: 'instance'`). They reset on restart and are not
-   * aggregated across replicas. Use `resetStats()` to zero them.
+   * Invalidates every cached entry under a namespace and returns the number of
+   * keys deleted. Failures are logged, not thrown: the database write has
+   * already committed, and entries still expire through their TTL.
    */
   getStats(): CacheStats {
     const total = this.hits + this.misses;
@@ -146,18 +190,23 @@ export class CacheService {
     };
   }
 
+  /**
+   * Invalidates every cached entry under a namespace and returns the number of
+   * keys deleted. Failures are logged, not thrown: the database write has
+   * already committed, and entries still expire through their TTL.
+   */
   async invalidateNamespace(
     namespace: string,
-    options?: InvalidateNamespaceOptions,
+    options: InvalidateNamespaceOptions = {},
   ): Promise<number> {
-    const maxKeys = this.resolveMaxKeys(options);
-    const pattern = `${namespace}:*`;
+    const maxKeys = options.maxKeys ?? this.configuredMaxKeys();
+    const pattern = `cache:${namespace}*`;
     let deleted = 0;
     let cursor = '0';
 
     try {
       do {
-        const [nextCursor, keys] = await this.cache.store.scan(
+        const [nextCursor, keys] = await this.redis.scan(
           cursor,
           'MATCH',
           pattern,
@@ -166,38 +215,42 @@ export class CacheService {
         );
         cursor = nextCursor;
 
-        if (keys.length > 0) {
-          const remaining = maxKeys - deleted;
-          const batch = keys.slice(0, remaining);
-          if (batch.length > 0) {
-            await this.cache.store.del(...batch);
-            deleted += batch.length;
-          }
+        const batch = keys.slice(0, maxKeys - deleted);
+        if (batch.length > 0) {
+          await this.redis.del(...batch);
+          deleted += batch.length;
+        }
         }
 
-        if (deleted >= maxKeys) {
+        if (deleted >= maxKeys && (cursor !== '0' || batch.length < keys.length)) {
           this.logger.warn(
-            `invalidateNamespace(${namespace}) reached maxKeys cap (${maxKeys}); deleted ${deleted} keys, namespace may be partially invalidated`,
+            `Invalidation of "${namespace}" stopped at the ${maxKeys}-key cap; stale entries may remain`,
           );
           break;
         }
       } while (cursor !== '0');
-    } catch (error) {
+    } catch (err) {
       this.logger.warn(
-        `invalidateNamespace(${namespace}) failed after deleting ${deleted} keys: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `Cache invalidation failed for namespace "${namespace}" after ${deleted} keys: ${(err as Error).message}`,
       );
-      throw error;
     }
-
     return deleted;
   }
+  private configuredMaxKeys(): number {
+    const parsed = Number(this.config.get('CACHE_INVALIDATE_MAX_KEYS'));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_INVALIDATE_MAX_KEYS;
   }
 
-  /**
-   * Resets the in-process hit/miss counters to zero.
-   */
+  getStats(): CacheStats {
+    const total = this.hits + this.misses;
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      hitRate: total > 0 ? this.hits / total : 0,
+      scope: 'instance',
+    };
+  }
+
   resetStats(): void {
     this.hits = 0;
     this.misses = 0;

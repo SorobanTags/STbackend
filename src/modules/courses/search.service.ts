@@ -125,8 +125,6 @@ export class SearchService {
       }
     }
   }
-    }
-  }
 
   private addSuggestion(suggestions: Map<string, CourseSearchSuggestion>, suggestion: CourseSearchSuggestion) {
     const key = `${suggestion.type}:${suggestion.text.toLowerCase()}`;
@@ -143,7 +141,6 @@ export class SearchService {
         // Rank does not change but we still adopt the canonical casing
         suggestions.set(key, { ...existing, text: canonicalText });
       }
-    }
     }
   }
 

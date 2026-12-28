@@ -1,7 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
-import { QueueService } from './queue.service';
+import { NotificationType } from '@prisma/client';
+import { NOTIFICATION_EMAIL_JOB_OPTIONS, QueueService } from './queue.service';
 import {
   CERTIFICATE_PDF_QUEUE,
   FILE_PROCESSING_QUEUE,
@@ -91,6 +92,27 @@ describe('QueueService', () => {
       );
       expect(emailQueue.add).not.toHaveBeenCalled();
     });
+
+    it('enqueues a validated notification email job', async () => {
+      const job = { id: 'job-1', getState: jest.fn().mockResolvedValue('waiting') };
+      emailQueue.add.mockResolvedValue(job);
+
+      await expect(
+        service.enqueueNotificationEmail({
+          userId: 'user-1',
+          notificationId: 'notification-1',
+          to: 'student@example.com',
+          subject: 'Welcome',
+          text: 'Welcome to SorobanLard',
+          type: NotificationType.COURSE_APPROVED,
+        }),
+      ).resolves.toEqual({ id: 'job-1', status: 'waiting' });
+      expect(emailQueue.add).toHaveBeenCalledWith(
+        'send-notification-email',
+        expect.objectContaining({ to: 'student@example.com' }),
+        NOTIFICATION_EMAIL_JOB_OPTIONS,
+      );
+    });
   });
 
   describe('dead-letter jobs', () => {
@@ -147,6 +169,7 @@ describe('QueueService', () => {
       await expect(service.requeueDeadLetterJobByName('unknown-queue', '1')).rejects.toBeInstanceOf(NotFoundException);
     });
   });
+  });
 
   describe('hasQueue', () => {
     it('knows the managed queues', () => {
@@ -171,6 +194,14 @@ describe('QueueService', () => {
       expect(report.queues[0]).toEqual(expect.objectContaining({ total: 18, failureRate: 0.25 }));
       expect(report.queues[1]).toEqual(expect.objectContaining({ total: 0, failureRate: 0 }));
       expect(report.queues[2]).toEqual(expect.objectContaining({ total: 5, failureRate: 1 }));
+    });
+  });
+
+  describe('requeueDeadLetterJobByName', () => {
+    it('throws NotFoundException for an unregistered queue', async () => {
+      await expect(service.requeueDeadLetterJobByName('unknown-queue', 'job-1')).rejects.toThrow(NotFoundException);
+    });
+  });
     });
   });
 });

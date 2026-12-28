@@ -49,7 +49,7 @@ describe('LiveSessionsController', () => {
 
   it('getUpcomingSessions delegates query filters', async () => {
     await controller.getUpcomingSessions('c1', 'GADDR');
-    expect(mockLiveSessionsService.getUpcomingSessions).toHaveBeenCalledWith('c1', 'GADDR');
+    expect(mockLiveSessionsService.getUpcomingSessions).toHaveBeenCalledWith('c1', 'GADDR', {});
   });
 
   it('getSessionById delegates id', async () => {

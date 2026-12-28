@@ -5,22 +5,6 @@ import { DashboardService } from './dashboard.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 
-const mockPrisma = {
-  user: { count: jest.fn() },
-  course: { count: jest.fn() },
-  enrollment: { count: jest.fn(), aggregate: jest.fn() },
-};
-
-const mockCache = {
-  get: jest.fn(),
-  set: jest.fn(),
-};
-
-const zeroStats = {
-  users: { total: 0, students: 0, instructors: 0, newInPeriod: 0 },
-  courses: { total: 0, active: 0, pending: 0, archived: 0 },
-
-
 describe('DashboardService', () => {
   let service: DashboardService;
 
@@ -177,8 +161,6 @@ describe('DashboardService', () => {
 
       expect(result.meta.source).toBe('live');
       expect(mockCache.get).not.toHaveBeenCalled();
-    });
-  });
     });
   });
 });

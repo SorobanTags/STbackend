@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import africastalking = require('africastalking');
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { SmsStatus, SmsTemplateKey } from '@prisma/client';
+import { isConnectionNotEstablished, retry } from '../../common/resilience/retry';
 
 const COUNTRY_PHONE_PATTERNS: Record<string, RegExp> = {
   NG: /^(?:\+234|0)[789][01]\d{8}$/, // Nigeria
@@ -46,6 +47,11 @@ interface DeliveryCallbackPayload {
   status: string;
   phoneNumber?: string;
 }
+
+/** The parts of Africa's Talking's SMS send response that this service reads. */
+type AfricasTalkingSendResponse = {
+  SMSMessageData?: { Recipients?: Array<{ messageId?: string; status?: string }> };
+};
 
 @Injectable()
 export class SmsService {
@@ -124,11 +130,17 @@ export class SmsService {
     });
 
     try {
-      const response = await this.gateway.send({
-        to: [normalizedPhone],
-        message,
-        from: this.config.get('AFRICASTALKING_SENDER_ID'),
-      });
+      // Sending an SMS isn't idempotent: retry only when the request never
+      // reached the gateway, so a retry can't send the message twice (#248).
+      const response = await retry<AfricasTalkingSendResponse>(
+        () =>
+          this.gateway.send({
+            to: [normalizedPhone],
+            message,
+            from: this.config.get('AFRICASTALKING_SENDER_ID'),
+          }),
+        { label: 'sms.send', attempts: 3, baseDelayMs: 300, maxDelayMs: 2_000, retryOn: isConnectionNotEstablished, logger: this.logger },
+      );
 
       const recipient = response?.SMSMessageData?.Recipients?.[0];
       const providerMessageId = recipient?.messageId;

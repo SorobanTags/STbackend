@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios, { AxiosError } from 'axios';
+import { errorStatus, isConnectionNotEstablished, retry } from '../../common/resilience/retry';
 
 interface AttemptState {
   failures: number;
@@ -65,10 +66,33 @@ export class CaptchaService {
         params.append('remoteip', clientIp);
       }
 
-      const response = await axios.post(this.verifyUrl, params.toString(), {
-        timeout: this.timeoutMs,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        validateStatus: () => true,
+      // CAPTCHA tokens are single-use, so only retry when the provider can't
+      // have consumed it: the connection never opened, or it answered 429/5xx
+      // (#248). A timeout after sending is not retried.
+      const response = await retry(
+        async () => {
+          const res = await axios.post(this.verifyUrl, params.toString(), {
+            timeout: this.timeoutMs,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            validateStatus: () => true,
+          });
+          if (res.status === 429 || res.status >= 500) {
+            throw Object.assign(new Error(`CAPTCHA provider returned HTTP ${res.status}`), { response: res });
+          }
+          return res;
+        },
+        {
+          label: 'captcha.verify',
+          attempts: 2,
+          baseDelayMs: 200,
+          maxDelayMs: 1_000,
+          retryOn: (e) => isConnectionNotEstablished(e) || [429, 502, 503, 504].includes(errorStatus(e) ?? 0),
+          logger: this.logger,
+        },
+      ).catch((e) => {
+        // Exhausted 429/5xx: fall through to the existing "provider unavailable" path.
+        if (errorStatus(e) !== undefined) return (e as any).response;
+        throw e;
       });
 
       if (response.status < 200 || response.status >= 300) {

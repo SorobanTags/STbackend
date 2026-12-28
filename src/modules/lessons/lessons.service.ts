@@ -231,7 +231,9 @@ export class LessonsService {
       where: { enrollmentId, completed: true },
     });
 
-    const progressPercent = Math.round((completed / total) * 100);
+    // Round down so 100% (which completes the enrollment) is only reached
+    // once every lesson is done, e.g. 199/200 is 99%, not 100%.
+    const progressPercent = Math.min(100, Math.floor((completed * 100) / total));
 
     await this.prisma.enrollment.update({
       where: { id: enrollmentId },

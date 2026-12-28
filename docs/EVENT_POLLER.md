@@ -109,6 +109,19 @@ events, requesting each page after the previous page's cursor. A ledger with
 more than 100 matching events is therefore read in full instead of being
 skipped at `ledger + 1`.
 
+ws the RPC **cursor** (each event's paging token,
+`<ledger>-<index>`) instead of jumping by ledger. After each event is handled:
+
+```
+lastCursor          = event.pagingToken
+lastProcessedLedger = max(lastProcessedLedger, event.ledger + 1)
+```
+
+A poll drains up to `MAX_PAGES_PER_POLL` (10) pages of `EVENT_PAGE_LIMIT` (100)
+events, requesting each page after the previous page's cursor. A ledger with
+more than 100 matching events is therefore read in full instead of being
+skipped at `ledger + 1`.
+
 If an event handler throws, the poll stops **at that event**: progress up to the
 event before it is persisted and the next poll resumes from that cursor, so later
 events in the same ledger are not skipped.
@@ -125,6 +138,9 @@ Before applying an event the poller looks it up:
 So `student_enrolled` no longer double-counts `totalEnrollments` when the poller
 restarts between handling an event and persisting the checkpoint.
 
+Handlers are idempotent: they use status writes, and notifications carry a
+`dedupeKey` that is unique per user, so a replay does not send them again.
+
 ---
 
 ## 4. Supported events
@@ -135,8 +151,21 @@ restarts between handling an event and persisting the checkpoint.
 | `course_approved` | Set course `ACTIVE` and `approvedAt` |
 | `course_paused` | Set course `PAUSED` |
 | `course_archived` | Set course `ARCHIVED` |
-| `student_enrolled` | Increment `Course.totalEnrollments` (backend enrollment record is created by `POST /enrollments`) |
-| `course_completed` | Mark enrollment `COMPLETED`, progress 100%, notify student |
+| `student_enrolled` | Log only (the enrollment record and `Course.totalEnrollments` are written together by `POST /enrollments`) |
+| `course_completed` | Mark `ACTIVE` enrollment `COMPLETED`, pr
+
+---
+
+## 4. Supported events
+
+| Event | Handler behavior |
+|---|---|
+| `course_registered` | Log only; the course was already created by `POST /courses` |
+| `course_approved` | Set course `ACTIVE` and `approvedAt` |
+| `course_paused` | Set course `PAUSED` |
+| `course_archived` | Set course `ARCHIVED` |
+| `student_enrolled` | Log only (the enrollment record and `Course.totalEnrollments` are written together by `POST /enrollments`) |
+| `course_completed` | Mark `ACTIVE` enrollment `COMPLETED`, progress 100%, notify student |
 | `certificate_issued` | Notify the student; certificate row is created by the admin API |
 | `certificate_revoked` | Set `Certificate.isRevoked = true` |
 | unknown | Logged as a warning; raw event is still stored |

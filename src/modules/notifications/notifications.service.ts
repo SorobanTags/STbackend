@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import { QueueService } from '../../common/queue/queue.service';
 
 @Injectable()
@@ -27,17 +27,43 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * Create an in-app notification and fan it out to email and push.
+   *
+   * Pass `dedupeKey` when the trigger can fire more than once (e.g. replayed
+   * chain events). A repeat for the same user returns the stored notification
+   * without sending email or push again.
+   */
   async notifyUser(
     userId: string,
     type: NotificationType,
     title: string,
     message: string,
     data?: Record<string, any>,
+    dedupeKey?: string,
   ) {
     try {
-      const notification = await this.prisma.notification.create({
-        data: { userId, type, title, message, data: data ?? {} },
-      });
+      let notification;
+      try {
+        notification = await this.prisma.notification.create({
+          data: {
+            userId, type, title, message, data: data ?? {},
+            ...(dedupeKey ? { dedupeKey } : {}),
+          },
+        });
+      } catch (error) {
+        if (
+          dedupeKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          this.logger.debug(`Duplicate notification skipped: ${dedupeKey} for user ${userId}`);
+          return await this.prisma.notification.findUnique({
+            where: { userId_dedupeKey: { userId, dedupeKey } },
+          });
+        }
+        throw error;
+      }
 
       const preferences = await this.getPreferences(userId);
       const channelState = preferences[type] ?? { email: true, push: true, inApp: true };

@@ -21,6 +21,9 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
     course: {
       updateMany: jest.fn(),
     },
+    course: { updateMany: jest.fn() },
+    enrollment: { updateMany: jest.fn() },
+    user: { findUnique: jest.fn() },
   };
 
   const mockStellar = {
@@ -306,6 +309,31 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
     });
   });
 
+  describe('enrollment sync and event replay (issues #213, #216)', () => {
+    const run = (name: string, value: unknown) =>
+      (service as any).processEvent({ topic: [name], value, ledger: 1, txHash: 'tx' });
+
+    it('does not count an enrollment again when student_enrolled arrives', async () => {
+      await run('student_enrolled', ['course-1', 'GABC', 50]);
+      expect(mockPrisma.course.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('completes only ACTIVE enrollments and passes a stable dedupe key', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ id: 'student-1' });
+      await run('course_completed', ['course-1', 'GABC']);
+      expect(mockPrisma.enrollment.updateMany.mock.calls[0][0].where).toEqual({
+        studentId: 'student-1', courseId: 'course-1', status: 'ACTIVE',
+      });
+      expect(mockNotifications.notifyUser.mock.calls[0][5]).toBe('course-completed:course-1');
+    });
+
+    it('passes a stable dedupe key for certificate_issued', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ id: 'student-1' });
+      await run('certificate_issued', ['CERT-1', 'GABC', 'course-1']);
+      expect(mockNotifications.notifyUser.mock.calls[0][5]).toBe('certificate-on-chain:CERT-1');
+    });
+  });
+
   // ----------------------------------------------------------
   // Issue #212 — no missed events across restarts
   // ----------------------------------------------------------
@@ -455,6 +483,9 @@ describe('EventsService — ledger checkpoint (Issue #80)', () => {
       expect(status.lastGap).toBeNull();
       expect(status.lastProcessedLedger).toBe(90);
       expect(mockPrisma.eventPollerCheckpoint.upsert).not.toHaveBeenCalled();
+    });
+  });
+});
     });
   });
 });

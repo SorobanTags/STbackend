@@ -30,6 +30,8 @@ CREATE TABLE "student_badges" (
 -- CreateIndex
 CREATE UNIQUE INDEX "badges_code_key" ON "badges"("code");
 CREATE INDEX "badges_isActive_idx" ON "badges"("isActive");
+-- Unique constraint ensures awarding the same badge to the same student twice
+-- cannot create duplicate rows; event handlers can safely retry on conflict.
 CREATE UNIQUE INDEX "student_badges_studentId_badgeId_key" ON "student_badges"("studentId", "badgeId");
 CREATE INDEX "student_badges_studentId_awardedAt_idx" ON "student_badges"("studentId", "awardedAt");
 

@@ -39,3 +39,22 @@ CREATE TABLE "cron_job_runs" (
 CREATE INDEX "cron_job_runs_jobName_idx"   ON "cron_job_runs"("jobName");
 CREATE INDEX "cron_job_runs_startedAt_idx" ON "cron_job_runs"("startedAt");
 CREATE INDEX "cron_job_runs_status_idx"    ON "cron_job_runs"("status");
+
+-- CronJobHeartbeat: tracks the expected run window and last heartbeat per cron job
+-- so missed runs can be detected and alerted on.
+CREATE TABLE "cron_job_heartbeats" (
+    "id"                TEXT NOT NULL,
+    "jobName"           TEXT NOT NULL,
+    "intervalMinutes"   INTEGER NOT NULL,
+    "graceMinutes"      INTEGER NOT NULL DEFAULT 5,
+    "lastRunAt"         TIMESTAMP(3),
+    "lastAlertedAt"     TIMESTAMP(3),
+    "enabled"           BOOLEAN NOT NULL DEFAULT true,
+    "createdAt"         TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt"         TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "cron_job_heartbeats_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "cron_job_heartbeats_jobName_key" ON "cron_job_heartbeats"("jobName");
+CREATE INDEX "cron_job_heartbeats_lastRunAt_idx" ON "cron_job_heartbeats"("lastRunAt");

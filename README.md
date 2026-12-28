@@ -23,6 +23,9 @@ Tests cover both healthy and unhealthy external service states, verifying per-se
 <!-- handsoff-issue-82 -->
 - #82: Add tests for QueueService job enqueueing and failure handling
 
+<!-- handsoff-issue-286 -->
+- #286: Billing: Store currency and exchange rate used at purchase time
+
 <!-- handsoff-issue-277 -->
 - #277: Uploads: Add virus scanning hook before storing files
 
